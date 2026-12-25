@@ -32,9 +32,7 @@ tracker's keys (Tab, left trigger) cannot be changed, but you are warned when so
 
 ## Good to know
 
-- **Tested on PC.** The table and the shared button (sword, lift, throw, grab, chest, talk) were tried in the game there.
-  Reading signs, swimming, mouse buttons and the extra buttons were only tried in a simulation, and **Android is untested**
-  with this version.
+- **Tested on PC and Android 15.** Reading signs, swimming and mouse buttons were only tried in a simulation.
 - Moving, the pause menu and the checklist's keys take keyboard keys, not mouse buttons. Mouse buttons are for computers.
 - With sword and talk on one button, the sword comes about 1/30 of a second later when someone is close by.
 - Some controllers' back paddles (the Razer Raiju Mobile's M1 to M4) send a copy of another button, or nothing. No mod
