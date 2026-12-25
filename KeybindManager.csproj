@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A Triforge mod (made from the "Triforge mod" template). See README.md to build it. -->
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- a file for other mods to copy, not a part of this one -->
+    <Compile Remove="ForModders/**" />
+  </ItemGroup>
+  <Import Project="Triforge.Mod.targets" />
+</Project>

@@ -1,0 +1,4 @@
+bin/
+obj/
+.triforge/
+Properties/launchSettings.json

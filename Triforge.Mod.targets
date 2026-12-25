@@ -1,0 +1,181 @@
+<Project>
+  <!--
+    How a Triforge mod is built and played (no need to change it; MyMod.csproj has the mod's settings):
+    - the game: the mod's own copy in .triforge\Game, made from the Triforge installed on this computer by
+      Triforge.Setup.ps1 (Visual Studio asks where it is when it opens the project; a build asks if it still does not
+      know, or takes -p:TriforgeGame=FOLDER; the copy is made again when the installed game is newer;
+      TriforgeUpdateGame makes it again on demand), with the game's data: the installed game's, made there from your
+      ROM (start Triforge and add it first: without it the mod builds, but Play has nothing to play);
+    - built into .triforge\Mods\(project) next to the solution (next to the project with no solution), with its
+      Content and Data folders;
+    - Play (F5) in Visual Studio: Properties\launchSettings.json, written here, starts that game in the debug mode
+      with the mods of that folder only, built first (every project of the solution, or this one): so every mod of
+      the solution, each as just built; the dev panel opens beside it (the start's steps, then the log, the game
+      driven from there);
+    - dotnet run: the same;
+    - Publish (Visual Studio's, with the Triforge profile): the mod built in Release into .triforge\Publish\(project),
+      then the publish panel opens: the mod's information read from its Mod class and checked by the game; its icon,
+      banner, screenshots, website, license, tags and notes set there (kept in the project's Package folder); its
+      Compile asks where to save the mod's one file for the players, (Id)-(Version).tfmod, and the game makes it.
+      dotnet publish -p:PublishProfile=Triforge makes it at once in .triforge\Packages.
+  -->
+  <PropertyGroup>
+    <TriforgeDir>$(MSBuildProjectDirectory)\.triforge\Game\</TriforgeDir>
+    <TriforgeSolution Condition="'$(SolutionPath)' != '' and '$(SolutionPath)' != '*Undefined*'">$(SolutionPath)</TriforgeSolution>
+    <!-- built alone (dotnet run, dotnet build of the project): the solution next to the project's folder, if any -->
+    <_TfNear Condition="'$(TriforgeSolution)' == ''">$([System.IO.Directory]::GetFiles($([System.IO.Path]::GetDirectoryName('$(MSBuildProjectDirectory)')), '*.sl*'))</_TfNear>
+    <TriforgeSolution Condition="'$(TriforgeSolution)' == '' and '$(_TfNear)' != ''">$([System.Text.RegularExpressions.Regex]::Match('$(_TfNear)', '[^;]+\.slnx?(?=;|$)', RegexOptions.IgnoreCase))</TriforgeSolution>
+    <TriforgeModsDir Condition="'$(TriforgeSolution)' != ''">$([System.IO.Path]::GetDirectoryName('$(TriforgeSolution)'))\.triforge\Mods\</TriforgeModsDir>
+    <TriforgeModsDir Condition="'$(TriforgeSolution)' == ''">$(MSBuildProjectDirectory)\.triforge\Mods\</TriforgeModsDir>
+    <TriforgeBuild Condition="'$(TriforgeSolution)' != ''">$(TriforgeSolution)</TriforgeBuild>
+    <TriforgeBuild Condition="'$(TriforgeSolution)' == ''">$(MSBuildProjectFullPath)</TriforgeBuild>
+    <TriforgeExe>$(TriforgeDir)Triforge.exe</TriforgeExe>
+    <TriforgeArgs>--debug --panel --mods "$(TriforgeModsDir.TrimEnd('\'))" --build "$(TriforgeBuild)" --build-config $(Configuration)</TriforgeArgs>
+
+    <OutputPath>$(TriforgeModsDir)$(MSBuildProjectName)\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+
+    <!-- Publish: the build in Release, then the mod's .tfmod -->
+    <TriforgePublishWork>$(MSBuildProjectDirectory)\.triforge\Publish\$(MSBuildProjectName)\</TriforgePublishWork>
+    <PublishDir>$(TriforgePublishWork)</PublishDir>
+    <TriforgePackagesDir>$(MSBuildProjectDirectory)\.triforge\Packages\</TriforgePackagesDir>
+    <TriforgePanelExe>$(TriforgeDir)DevPanel\Triforge.DevPanel.exe</TriforgePanelExe>
+
+    <!-- dotnet run -->
+    <RunCommand>$(TriforgeExe)</RunCommand>
+    <RunArguments>$(TriforgeArgs)</RunArguments>
+    <RunWorkingDirectory>$(TriforgeDir)</RunWorkingDirectory>
+  </PropertyGroup>
+
+  <!-- Release (Publish): the .pdb a player gets names the source files /_/<project>/..., never this PC's folders (the
+       package refuses a .pdb that shows them) -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <PathMap>$(MSBuildProjectDirectory)\=/_/$(MSBuildProjectName)/</PathMap>
+    <Deterministic>true</Deterministic>
+    <!-- no SourceLink: it would name the git repository's folder and its address -->
+    <EnableSourceLink>false</EnableSourceLink>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- the game's libraries, not copied: the game has them -->
+    <Reference Include="$(TriforgeDir)Triforge.Api.dll" Private="false" />
+    <Reference Include="$(TriforgeDir)Triforge.Presentation.dll" Private="false" />
+    <Reference Include="$(TriforgeDir)MonoGame.Framework.dll" Private="false" />
+    <None Remove=".triforge\**" />
+    <Compile Remove=".triforge\**" />
+    <None Remove="Triforge.Setup.*" />
+    <!-- its icon beside it, as an installed .tfmod has it (the MODS tab shows it) -->
+    <None Include="Package\icon.png" Link="package\icon.png" CopyToOutputDirectory="PreserveNewest" Condition="Exists('Package\icon.png')" />
+    <!-- Game is the API's (Triforge.Api.Game), not MonoGame's: a file using Microsoft.Xna.Framework (Color, Rectangle...)
+         reaches it with no ambiguity -->
+    <Using Include="Triforge.Api.Game" Alias="Game" />
+  </ItemGroup>
+
+  <!-- The mod's copy of the game: asked for and made when it is missing (Visual Studio's design-time builds too: as
+       soon as the project is opened), made again when the installed game is newer -->
+  <PropertyGroup>
+    <_TfSetupMode Condition="'$(DesignTimeBuild)' == 'true'">design</_TfSetupMode>
+    <_TfSetupMode Condition="'$(_TfSetupMode)' == ''">build</_TfSetupMode>
+    <_TfEngineFile>$(MSBuildProjectDirectory)\.triforge\engine.txt</_TfEngineFile>
+    <_TfEngine Condition="Exists('$(_TfEngineFile)')">$([System.IO.File]::ReadAllText('$(_TfEngineFile)').Trim())</_TfEngine>
+    <_TfNewer Condition="'$(_TfEngine)' != '' and Exists('$(_TfEngine)\Triforge.Api.dll') and Exists('$(TriforgeDir)Triforge.Api.dll')
+                        and $([System.IO.File]::GetLastWriteTime('$(_TfEngine)\Triforge.Api.dll').Ticks) &gt; $([System.IO.File]::GetLastWriteTime('$(TriforgeDir)Triforge.Api.dll').Ticks)">true</_TfNewer>
+    <_TfNoData Condition="Exists('$(TriforgeDir)Triforge.Api.dll') and !Exists('$(TriforgeDir)Assets\zelda3_assets.dat')">true</_TfNoData>
+    <_TfSetup>powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)Triforge.Setup.ps1&quot; -Project &quot;$(MSBuildProjectDirectory)&quot;</_TfSetup>
+    <!-- -p:TriforgeGame=FOLDER: the installed game, with no question (the game gives its own when it builds the mods);
+         the tests' answers to the window: TriforgeSetupAnswer, TriforgeSetupSteps, TriforgeSetupShot, TriforgeSetupLog -->
+    <_TfSetup Condition="'$(TriforgeGame)' != ''">$(_TfSetup) -Game &quot;$(TriforgeGame.TrimEnd('\'))&quot;</_TfSetup>
+    <_TfSetup Condition="'$(TriforgeSetupAnswer)' != ''">$(_TfSetup) -Answer &quot;$(TriforgeSetupAnswer.TrimEnd('\'))&quot;</_TfSetup>
+    <_TfSetup Condition="'$(TriforgeSetupSteps)' != ''">$(_TfSetup) -Steps &quot;$(TriforgeSetupSteps)&quot;</_TfSetup>
+    <_TfSetup Condition="'$(TriforgeSetupShot)' != ''">$(_TfSetup) -Shot &quot;$(TriforgeSetupShot)&quot;</_TfSetup>
+    <_TfSetup Condition="'$(TriforgeSetupLog)' != ''">$(_TfSetup) -Log &quot;$(TriforgeSetupLog)&quot;</_TfSetup>
+  </PropertyGroup>
+
+  <Target Name="TriforgeSetup" BeforeTargets="ResolveAssemblyReferences;TriforgeLaunchSettings"
+          Condition="!Exists('$(TriforgeDir)Triforge.Api.dll') or ('$(_TfSetupMode)' == 'build' and ('$(_TfNewer)' == 'true' or '$(_TfNoData)' == 'true'))">
+    <Exec Command="$(_TfSetup) -Mode $(_TfSetupMode)" ContinueOnError="$([MSBuild]::ValueOrDefault('$(DesignTimeBuild)', 'false'))" />
+  </Target>
+
+  <!-- dotnet build -t:TriforgeUpdateGame : asks where the game is again and makes the copy again -->
+  <Target Name="TriforgeUpdateGame">
+    <Exec Command="$(_TfSetup) -Mode update" />
+  </Target>
+
+  <Target Name="TriforgeCheckGame" AfterTargets="TriforgeSetup" BeforeTargets="ResolveAssemblyReferences" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Error Condition="!Exists('$(TriforgeDir)Triforge.Api.dll')"
+           Text="This mod has no copy of Triforge yet: build again and choose the game's folder (the one with Triforge.exe)." />
+    <Warning Condition="Exists('$(TriforgeDir)Triforge.Api.dll') and !Exists('$(TriforgeDir)Assets\zelda3_assets.dat')"
+             Text="This mod's copy of Triforge has no game data: Play cannot start. Start the installed Triforge, add your ROM there, then build again." />
+  </Target>
+
+  <!-- Every build: a warning for each file of the original game put in the mod (a ROM, the game's data): a mod never
+       holds one, and its package (.tfmod) refuses it -->
+  <Target Name="TriforgeCheckFiles" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec Condition="Exists('$(TriforgeExe)')" Command="&quot;$(TriforgeExe)&quot; --check-files &quot;$(OutDir.TrimEnd('\'))&quot;"
+          WorkingDirectory="$([System.IO.Path]::GetDirectoryName('$(TriforgeExe)'))" ContinueOnError="true" />
+  </Target>
+
+  <!-- Publish: always into the mod's own folder for it, emptied first (a file removed from the mod is not packed),
+       whatever folder the publish profile names (the .tfmod is copied there too) -->
+  <Target Name="TriforgePublishDir" BeforeTargets="PrepareForPublish">
+    <PropertyGroup>
+      <_TfChosenDir>$([System.IO.Path]::GetFullPath($([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(PublishDir)'))))</_TfChosenDir>
+      <PublishDir>$(TriforgePublishWork)</PublishDir>
+    </PropertyGroup>
+    <RemoveDir Directories="$(TriforgePublishWork)" />
+  </Target>
+
+  <!-- Publish: in Visual Studio, the publish panel opens (the mod's information, its package's pictures, website,
+       license, tags and notes set there, kept in the project's Package folder; its Compile asks where to save the
+       .tfmod); from a terminal (dotnet publish), the .tfmod is made at once in TriforgePackagesDir -->
+  <Target Name="TriforgePack" AfterTargets="Publish">
+    <PropertyGroup>
+      <_TfReport>$(TriforgePackagesDir)$(MSBuildProjectName).report.json</_TfReport>
+      <_TfChosen>$(_TfChosenDir.TrimEnd('\'))</_TfChosen>
+      <_TfWork>$(TriforgePublishWork.TrimEnd('\'))</_TfWork>
+      <_TfOut>$(TriforgePackagesDir.TrimEnd('\'))</_TfOut>
+      <_TfAssets>$(MSBuildProjectDirectory)\Package</_TfAssets>
+      <_TfCopy Condition="'$(_TfChosen)' != '' and '$(_TfChosen)' != '$(_TfWork)' and '$(_TfChosen)' != '$(_TfOut)'"> --pack-copy &quot;$(_TfChosen)&quot;</_TfCopy>
+      <_TfPack>&quot;$(TriforgeExe)&quot; --pack &quot;$(_TfWork)&quot; --pack-assets &quot;$(_TfAssets)&quot; --pack-out &quot;$(_TfOut)&quot;$(_TfCopy) --pack-report &quot;$(_TfReport)&quot;</_TfPack>
+      <_TfInVs Condition="'$(BuildingInsideVisualStudio)' == 'true' and Exists('$(TriforgePanelExe)')">true</_TfInVs>
+    </PropertyGroup>
+    <Error Condition="!Exists('$(TriforgeExe)')" Text="No game to make the .tfmod with: $(TriforgeExe) is missing (build the game first)." />
+    <!-- Visual Studio: the publish panel -->
+    <Exec Condition="'$(_TfInVs)' == 'true'"
+          Command="powershell -NoProfile -Command &quot;Start-Process -FilePath '$(TriforgePanelExe)' -ArgumentList '--publish \&quot;$(_TfWork)\&quot; --package \&quot;$(_TfAssets)\&quot; --game \&quot;$(TriforgeExe)\&quot; --project \&quot;$(MSBuildProjectName)\&quot;'&quot;" />
+    <Message Condition="'$(_TfInVs)' == 'true'" Importance="high" Text="The publish panel is open: set the package there, then Compile." />
+    <!-- a terminal: the .tfmod at once -->
+    <Delete Condition="'$(_TfInVs)' != 'true'" Files="$(_TfReport)" />
+    <Exec Condition="'$(_TfInVs)' != 'true'" Command="$(_TfPack)" WorkingDirectory="$([System.IO.Path]::GetDirectoryName('$(TriforgeExe)'))" ContinueOnError="true">
+      <Output TaskParameter="ExitCode" PropertyName="_TfPackExit" />
+    </Exec>
+    <Error Condition="'$(_TfInVs)' != 'true' and '$(_TfPackExit)' != '0'" Text="The mod's .tfmod was not made: see the TFPACK lines above (what stops it)." />
+    <Message Condition="'$(_TfInVs)' != 'true' and '$(_TfPackExit)' == '0'" Importance="high" Text="The mod's .tfmod is in $(TriforgePackagesDir)" />
+  </Target>
+
+  <!-- Visual Studio's Play: written on every build, design-time builds too (the profile is there as soon as the project is opened) -->
+  <Target Name="TriforgeLaunchSettings" AfterTargets="_CheckForInvalidConfigurationAndPlatform">
+    <PropertyGroup>
+      <_TfExe>$(TriforgeExe.Replace('\', '\\'))</_TfExe>
+      <_TfArgs>$(TriforgeArgs.Replace('\', '\\').Replace('"', '\"'))</_TfArgs>
+      <_TfDir>$(TriforgeDir.TrimEnd('\').Replace('\', '\\'))</_TfDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <_TfLaunch Include="{" />
+      <_TfLaunch Include="%20%20&quot;profiles&quot;: {" />
+      <_TfLaunch Include="%20%20%20%20&quot;Triforge&quot;: {" />
+      <_TfLaunch Include="%20%20%20%20%20%20&quot;commandName&quot;: &quot;Executable&quot;," />
+      <_TfLaunch Include="%20%20%20%20%20%20&quot;executablePath&quot;: &quot;$(_TfExe)&quot;," />
+      <_TfLaunch Include="%20%20%20%20%20%20&quot;commandLineArgs&quot;: &quot;$(_TfArgs)&quot;," />
+      <_TfLaunch Include="%20%20%20%20%20%20&quot;workingDirectory&quot;: &quot;$(_TfDir)&quot;" />
+      <_TfLaunch Include="%20%20%20%20}" />
+      <_TfLaunch Include="%20%20}" />
+      <_TfLaunch Include="}" />
+    </ItemGroup>
+    <MakeDir Directories="$(MSBuildProjectDirectory)\Properties" />
+    <WriteLinesToFile File="$(MSBuildProjectDirectory)\Properties\launchSettings.json" Lines="@(_TfLaunch)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+</Project>

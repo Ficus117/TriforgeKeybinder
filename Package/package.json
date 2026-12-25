@@ -1,0 +1,6 @@
+{
+  "license": "MIT",
+  "website": "https://github.com/Ficus117/TriforgeKeybinder",
+  "tags": ["controls", "controller"],
+  "changes": "0.2.0: every key and button in one list, conflicts, new keys, and actions for a controller's extra buttons on Android. 0.1.0: the button tester."
+}
