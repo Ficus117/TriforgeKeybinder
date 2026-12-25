@@ -24,7 +24,7 @@ In the game: **Options > Controls > Keybinds**. Your present buttons are kept un
 
 ## Which mods are listed
 
-- [Item Map and Checklist](https://github.com/Ficus117/LTTPItemChecklist).
+- [Item Map and Checklist](https://github.com/Ficus117/LTTPItemChecklist). Use 1.1.0 or later to change all of its keys and buttons.
 - Any mod that uses `ModKey.cs` (below).
 
 Other mods are not listed, and their keys are not checked for conflicts. The one exception is the Randomizer: its
@@ -33,7 +33,7 @@ tracker's keys (Tab, left trigger) cannot be changed, but you are warned when so
 ## Good to know
 
 - **Tested on PC and Android 15.** Reading signs, swimming and mouse buttons were only tried in a simulation.
-- Moving, the pause menu and the checklist's keys take keyboard keys, not mouse buttons. Mouse buttons are for computers.
+- Moving and the pause menu take keyboard keys, not mouse buttons. Mouse buttons are for computers.
 - With sword and talk on one button, the sword comes about 1/30 of a second later when someone is close by.
 - Some controllers' back paddles (the Razer Raiju Mobile's M1 to M4) send a copy of another button, or nothing. No mod
   can tell a copy from the button itself: the button tester shows which yours do.
