@@ -1,65 +1,97 @@
+using System.Reflection;
 using Microsoft.Xna.Framework.Input;
 using Triforge.Api;
 using Buttons = Triforge.Api.Buttons;
 
 namespace KeybindManager;
 
-/// <summary>Inputs as words, to keep and to pass from one mod to another: a key by its name, a controller's button by Triforge's ("Lb", "L3").</summary>
+/// <summary>
+/// Inputs as words, to keep and to pass from one mod to another. Keyboard and mouse: a key by its name, "MouseLeft"...
+/// Controller: a button by Triforge's name ("Lb", "L3", "Joy Button 3"), "Extra110" for one only Android knows.
+/// </summary>
 public static class Words
 {
-    private static readonly string[] kPad =
-    {
-        "A", "B", "X", "Y", "Back", "Guide", "Start", "L3", "R3", "Lb", "Rb", "DpadUp", "DpadDown", "DpadLeft", "DpadRight", "L2", "R2",
-        "LsUp", "LsDown", "LsLeft", "LsRight", "RsUp", "RsDown", "RsLeft", "RsRight",
-    };
-    private static readonly (string Word, ControlInput Input)[] s_pad = kPad.Select(w => (w, ControlInput.OfController(w))).Where(p => p.Item2 != null).ToArray();
+    private static readonly Dictionary<(string, bool), ControlInput> s_inputs = new();
+    private static readonly FieldInfo s_binding = typeof(ControlInput).GetField("Binding", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
 
-    public static ControlInput Key(string word) => Enum.TryParse(word, out Keys k) && k != Keys.None ? ControlInput.OfKey(k) : null;
-    public static ControlInput Pad(string word) => string.IsNullOrEmpty(word) ? null : ControlInput.OfController(word);
-    public static ControlInput Of(string word, bool keyboard) => keyboard ? Key(word) : Pad(word);
-    /// <summary>The word of an input; null for a controller Triforge knows only by raw numbers.</summary>
-    public static string From(ControlInput i) => i == null ? "" : i.IsKeyboard ? i.Key.ToString() : s_pad.Where(p => p.Input.Equals(i)).Select(p => p.Word).FirstOrDefault();
+    /// <summary>Triforge's input of a word; null for one Triforge does not know (the mouse, an extra button).</summary>
+    public static ControlInput Input(string word, bool keyboard)
+    {
+        if (string.IsNullOrEmpty(word) || Mouse.Is(word) || Extra(word) != null) return null;
+        if (!s_inputs.TryGetValue((word, keyboard), out var i))
+            s_inputs[(word, keyboard)] = i = keyboard ? Enum.TryParse(word, out Keys k) && k != Keys.None ? ControlInput.OfKey(k) : null : ControlInput.OfController(word);
+        return i;
+    }
+
+    public static string From(ControlInput i)
+    {
+        if (i == null) return "";
+        if (i.IsKeyboard) return i.Key.ToString();
+        object b = s_binding?.GetValue(i);
+        return b?.GetType().GetProperty("IniName")?.GetValue(b) as string ?? "";
+    }
+
+    public static string OfExtra(int code) => "Extra" + code;
+    public static int? Extra(string word) => word != null && word.StartsWith("Extra") && int.TryParse(word.AsSpan(5), out int c) ? c : null;
+
+    public static string Show(string word, bool keyboard) =>
+        string.IsNullOrEmpty(word) ? "" : Extra(word) is { } c ? Extras.NameOf(c) : Mouse.NameOf(word) ?? Input(word, keyboard)?.Name ?? word;
+
+    public static bool Held(string word, bool keyboard)
+    {
+        if (string.IsNullOrEmpty(word)) return false;
+        if (Extra(word) is { } c) return AndroidKeys.IsDown(c);
+        if (Mouse.Is(word)) return Mouse.Held(word);
+        return Input(word, keyboard) is { } i && Game.Controls.IsHeld(i);
+    }
 }
 
-/// <summary>One action with its key and its controller button.</summary>
+/// <summary>One action with its key (or mouse button) and its controller button.</summary>
 public abstract class Bind
 {
     public string Id { get; init; }
     public string Owner { get; init; }
     public string Name { get; init; }
-    /// <summary>Where it counts: "" while playing, "*" everywhere, else the one screen it belongs to.</summary>
+    /// <summary>Where it counts: "" while playing, "menu" in menus and texts, "*" everywhere, else the one screen it belongs to.</summary>
     public string Scope { get; init; } = "";
     public string Note { get; init; } = "";
 
-    public abstract ControlInput Get(bool keyboard);
+    /// <summary>Not in the table: its mod cannot be set here. A key it uses is still told when another gets it.</summary>
+    public virtual bool Hidden => false;
+
+    public abstract string Get(bool keyboard);
     public virtual bool CanSet(bool keyboard) => true;
-    /// <summary>Sets (null: clears) one side. The answer: null, or what to tell the player.</summary>
-    public abstract string Set(bool keyboard, ControlInput input);
-    public virtual string Show(bool keyboard) => Get(keyboard)?.Name ?? "";
+    /// <summary>It takes the mouse's buttons.</summary>
+    public virtual bool TakesMouse => false;
+    /// <summary>It takes a controller's extra button itself (else that button stands for the action's own one).</summary>
+    public virtual bool TakesExtra => false;
+    /// <summary>Sets ("": clears) one side. The answer: null, or what to tell the player.</summary>
+    public abstract string Set(bool keyboard, string word);
 }
 
-/// <summary>One of the game's twelve buttons.</summary>
-internal sealed class GameBind : Bind
+/// <summary>What the game does: one line of the list each, with inputs of its own (ActionLayer plays them).</summary>
+internal sealed class ActionBind(ModSettings own, GameAction action) : Bind
 {
-    private readonly Buttons _b;
-    public GameBind(Buttons b) { _b = b; Id = "game." + b; Owner = "Triforge"; Name = b.ToString(); Scope = "*"; }
-    public override ControlInput Get(bool keyboard) => keyboard ? Game.Controls.Keyboard(_b) : Game.Controls.Controller(_b);
-    public override string Set(bool keyboard, ControlInput input)
-    {
-        if (input == null) { Game.Controls.Clear(_b, keyboard); return null; }
-        string no = Game.Controls.Set(_b, input, out var other);
-        return no ?? (other != Buttons.None ? $"Swapped with {other}, which had it." : null);
-    }
+    public GameAction Action => action;
+    public override bool TakesMouse => true;
+    public override bool TakesExtra => true;
+    private string At(bool keyboard) => $"act.{action.Id}.{(keyboard ? "key" : "pad")}";
+    public override string Get(bool keyboard) => own.Get(At(keyboard), "") ?? "";
+    public override string Set(bool keyboard, string word) { own.Set(At(keyboard), word); EngineBinds.Follow(own); return null; }
 }
 
-/// <summary>The pause menu (one input, or two held together).</summary>
+/// <summary>Moving: Triforge's own, a stick moves Link besides.</summary>
+internal sealed class MoveBind(Buttons b) : Bind
+{
+    public override string Get(bool keyboard) => Words.From(keyboard ? Game.Controls.Keyboard(b) : Game.Controls.Controller(b));
+    public override string Set(bool keyboard, string word) => EngineBinds.Put(b, keyboard, word);
+}
+
+/// <summary>The pause menu.</summary>
 internal sealed class MenuBind : Bind
 {
-    public MenuBind() { Id = "game.menu"; Owner = "Triforge"; Name = "Pause menu"; Scope = "*"; Note = "Esc always opens it too."; }
-    private static IReadOnlyList<ControlInput> Side(bool keyboard) => keyboard ? Game.Controls.MenuKeyboard : Game.Controls.MenuController;
-    public override ControlInput Get(bool keyboard) => Side(keyboard) is { Count: 1 } s ? s[0] : null;
-    public override string Show(bool keyboard) => string.Join(" + ", Side(keyboard).Select(i => i.Name));
-    public override string Set(bool keyboard, ControlInput input) => input == null ? "The pause menu keeps a button. Choose another instead." : Game.Controls.SetMenu(input);
+    public override string Get(bool keyboard) => string.Join(" + ", (keyboard ? Game.Controls.MenuKeyboard : Game.Controls.MenuController).Select(Words.From));
+    public override string Set(bool keyboard, string word) => word == "" && !keyboard ? "The pause menu keeps a button. Choose another instead." : EngineBinds.PutMenu(keyboard, word == "" ? "Escape" : word);
 }
 
 /// <summary>A key another mod keeps in its own settings, which it reads each time: changed there, it applies at once.</summary>
@@ -67,59 +99,51 @@ internal sealed class SettingBind(Mod mod, string key, bool keyIsNumber, string 
 {
     private readonly ModSettings _s = mod.Context?.Settings;
     public override bool CanSet(bool keyboard) => _s != null && (keyboard ? key : pad) != null;
-    public override ControlInput Get(bool keyboard)
+    public override string Get(bool keyboard)
     {
-        if (!CanSet(keyboard)) return null;
-        if (!keyboard) return Words.Pad(_s.Get(pad, padDefault));
-        return keyIsNumber ? ((Keys)_s.Get(key, (int)Enum.Parse<Keys>(keyDefault)) is var k && k != Keys.None ? ControlInput.OfKey(k) : null) : Words.Key(_s.Get(key, keyDefault));
+        if (!CanSet(keyboard)) return "";
+        if (!keyboard) return _s.Get(pad, padDefault) ?? "";
+        if (!keyIsNumber) return _s.Get(key, keyDefault) ?? "";
+        var k = (Keys)_s.Get(key, (int)Enum.Parse<Keys>(keyDefault));
+        return k == Keys.None ? "" : k.ToString();
     }
-    public override string Set(bool keyboard, ControlInput input)
+    public override string Set(bool keyboard, string word)
     {
-        if (Words.From(input) is not { } word) return "This mod only takes the standard buttons.";
         if (!keyboard) _s.Set(pad, word);
-        else if (keyIsNumber) _s.Set(key, (int)(input?.Key ?? Keys.None));
+        else if (keyIsNumber) _s.Set(key, (int)(Enum.TryParse(word, out Keys k) ? k : Keys.None));
         else _s.Set(key, word);
         return null;
     }
 }
 
-/// <summary>A key written in another mod's code: shown, and counted in the conflicts, but not to change.</summary>
+/// <summary>A key written in another mod's code: it only counts in the conflicts.</summary>
 internal sealed class FixedBind(string key, string pad) : Bind
 {
+    public override bool Hidden => true;
     public override bool CanSet(bool keyboard) => false;
-    public override ControlInput Get(bool keyboard) => Words.Of(keyboard ? key : pad, keyboard);
-    public override string Set(bool keyboard, ControlInput input) => "This mod's keys cannot be changed.";
-}
-
-/// <summary>What the player noted of a mod nothing is known of: it changes nothing in that mod, it finds the conflicts.</summary>
-internal sealed class NotedBind(ModSettings own, string mod) : Bind
-{
-    private string At(bool keyboard) => $"noted.{mod}.{(keyboard ? "key" : "pad")}";
-    public override ControlInput Get(bool keyboard) => Words.Of(own.Get(At(keyboard), ""), keyboard);
-    public override string Set(bool keyboard, ControlInput input)
-    {
-        if (Words.From(input) is not { } word) return "Only the standard buttons can be noted.";
-        own.Set(At(keyboard), word);
-        return input == null ? null : "Noted, to find conflicts. It does not change the mod itself.";
-    }
+    public override string Get(bool keyboard) => keyboard ? key : pad;
+    public override string Set(bool keyboard, string word) => "This mod's keys cannot be changed.";
 }
 
 /// <summary>An action a mod told the manager of (ForModders/ModKey.cs).</summary>
 internal sealed class ToldBind(IDictionary<string, object> told) : Bind
 {
-    private string Ask(string name) => (told.TryGetValue(name, out var v) ? v as Func<string> : null)?.Invoke();
+    public override bool TakesMouse => told.TryGetValue("mouse", out var m) && m is true;
     public override bool CanSet(bool keyboard) => told.TryGetValue(keyboard ? "setKey" : "setPad", out var v) && v is Action<string>;
-    public override ControlInput Get(bool keyboard) => Words.Of(Ask(keyboard ? "getKey" : "getPad"), keyboard);
-    public override string Set(bool keyboard, ControlInput input)
+    public override string Get(bool keyboard)
     {
-        if (Words.From(input) is not { } word) return "This mod only takes the standard buttons.";
+        string w = (told.TryGetValue(keyboard ? "getKey" : "getPad", out var v) ? v as Func<string> : null)?.Invoke() ?? "";
+        return w == "None" ? "" : w;
+    }
+    public override string Set(bool keyboard, string word)
+    {
         ((Action<string>)told[keyboard ? "setKey" : "setPad"])(word);
         return null;
     }
 }
 
 /// <summary>Every action known now.</summary>
-internal sealed class BindList(ModSettings own, string self)
+internal sealed class BindList(ModSettings own, string self, bool actions = true)
 {
     /// <summary>Where mods tell of their keys: a list any mod can reach without needing this one.</summary>
     public const string Shared = "Triforge.Keybinds.v1";
@@ -127,8 +151,14 @@ internal sealed class BindList(ModSettings own, string self)
     public List<Bind> Read(IEnumerable<Mod> mods)
     {
         var all = new List<Bind>();
-        all.AddRange(Game.Controls.All.Select(b => new GameBind(b)));
-        all.Add(new MenuBind());
+        if (actions)    // (else Triforge's own screen has them)
+        {
+            foreach (var b in new[] { Buttons.Up, Buttons.Down, Buttons.Left, Buttons.Right })
+                all.Add(new MoveBind(b) { Id = "move." + b, Owner = "Moving", Name = "Move " + b.ToString().ToLowerInvariant(), Scope = "*" });
+            foreach (var a in GameAction.All)
+                all.Add(new ActionBind(own, a) { Id = "act." + a.Id, Owner = a.Group, Name = a.Name, Scope = a.Kind == ActKind.Menu ? "menu" : "", Note = a.Note });
+            all.Add(new MenuBind { Id = "menu.pause", Owner = "Menus and text", Name = "Pause menu", Scope = "*", Note = "Esc always opens it too." });
+        }
         var told = AppDomain.CurrentDomain.GetData(Shared) as IList<IDictionary<string, object>>;
         foreach (var mod in mods.Where(m => m.Id != self).OrderBy(m => m.Name))
         {
@@ -138,13 +168,11 @@ internal sealed class BindList(ModSettings own, string self)
                     foreach (var t in told.Where(t => t.TryGetValue("mod", out var id) && id as string == mod.Id))
                         all.Add(new ToldBind(t) { Id = $"mod.{mod.Id}.{t["id"]}", Owner = mod.Name, Name = t["name"] as string ?? "?", Scope = t.TryGetValue("scope", out var s) ? s as string ?? "" : "" });
             if (all.Count == before) all.AddRange(Known(mod));
-            if (all.Count == before)
-                all.Add(new NotedBind(own, mod.Id) { Id = $"noted.{mod.Id}", Owner = mod.Name, Name = "Its key, if it has one", Note = "This mod has not said which keys it uses. Note one here to check it for conflicts." });
         }
         return all;
     }
 
-    // Mods that do not tell of their keys, but whose keys are known.
+    // Mods that do not tell of their keys, but whose keys are known. (A mod nothing is known of is not listed.)
     private static IEnumerable<Bind> Known(Mod mod)
     {
         switch (mod.Id)
@@ -154,7 +182,7 @@ internal sealed class BindList(ModSettings own, string self)
                 yield return new SettingBind(mod, "hideKey", true, "H", null, null) { Id = "mod.ItemMapChecklist.hide", Owner = mod.Name, Name = "Hide collected items", Scope = "ItemMapChecklist", Note = "In the checklist only. On a controller it is Select." };
                 break;
             case "Randomizer":
-                yield return new FixedBind("Tab", "L2") { Id = "mod.Randomizer.tracker", Owner = mod.Name, Name = "Tracker", Note = "This mod's keys cannot be changed." };
+                yield return new FixedBind("Tab", "L2") { Id = "mod.Randomizer.tracker", Owner = mod.Name, Name = "Randomizer's tracker" };
                 break;
         }
     }
@@ -163,18 +191,26 @@ internal sealed class BindList(ModSettings own, string self)
     public static List<string> Conflicts(Bind bind, bool keyboard, IReadOnlyList<Bind> all)
     {
         var with = new List<string>();
-        if (bind.Get(keyboard) is not { } input) return with;
+        string word = bind.Get(keyboard);
+        if (word == "") return with;
         foreach (var o in all)
-            if (!ReferenceEquals(o, bind) && (o.Scope == bind.Scope || o.Scope == "*" || bind.Scope == "*") && input.Equals(o.Get(keyboard)))
-                with.Add($"{o.Owner}: {o.Name}");
-        if (bind is not (GameBind or MenuBind) && input.Key is { } k && Reserved(k) is { } what) with.Add("Triforge: " + what);
+            if (!ReferenceEquals(o, bind) && o.Get(keyboard) == word && Meet(bind, o))
+                with.Add(o.Name);
+        if (bind is not MenuBind && keyboard && Reserved(word) is { } what) with.Add("Triforge's " + what);
         return with;
     }
 
-    /// <summary>The keys Triforge keeps for itself.</summary>
-    public static string Reserved(Keys k) => k switch
+    // Both would answer one press. What Link faces decides between two of the game's own (a sign is read, else the sword swings).
+    private static bool Meet(Bind a, Bind b)
     {
-        Keys.Escape => "Pause menu", Keys.P => "Pause", Keys.F11 => "Screenshot", Keys.F12 => "Test aid", Keys.OemTilde => "Turbo",
-        Keys.LeftControl or Keys.RightControl => "Reset (Ctrl + R)", >= Keys.F1 and <= Keys.F10 => "Save states", _ => null,
+        if (a.Scope != b.Scope && a.Scope != "*" && b.Scope != "*") return false;
+        return !(a is ActionBind x && b is ActionBind y && (x.Action.Kind == ActKind.Facing || y.Action.Kind == ActKind.Facing));
+    }
+
+    /// <summary>The keys Triforge keeps for itself.</summary>
+    public static string Reserved(string word) => !Enum.TryParse(word, out Keys k) ? null : k switch
+    {
+        Keys.Escape => "pause menu", Keys.P => "pause", Keys.F11 => "screenshots", Keys.F12 => "test aid", Keys.OemTilde => "turbo",
+        Keys.LeftControl or Keys.RightControl => "reset (Ctrl + R)", >= Keys.F1 and <= Keys.F10 => "save states", _ => null,
     };
 }

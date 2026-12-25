@@ -6,7 +6,7 @@ using Triforge.Api;
 /// need the Keybind Manager: copy this one file into your project and it works alone too.
 ///
 ///     private ModKey _open;
-///     Load(context):    _open = new ModKey(context, "open", "Open my screen", Keys.J, "R3");
+///     Load(context):    _open = new ModKey(context, "open", "Open my screen", Keys.J);
 ///     each frame:       if (_open.Pressed()) ...
 /// </summary>
 public sealed class ModKey
@@ -29,7 +29,7 @@ public sealed class ModKey
         lock (all)
             all.Add(new Dictionary<string, object>
             {
-                ["mod"] = context.Mod.Id, ["id"] = id, ["name"] = name, ["scope"] = scope,
+                ["mod"] = context.Mod.Id, ["id"] = id, ["name"] = name, ["scope"] = scope, ["mouse"] = true,
                 ["getKey"] = (Func<string>)(() => KeyName), ["setKey"] = (Action<string>)(v => context.Settings.Set($"key.{id}", v)),
                 ["getPad"] = (Func<string>)(() => PadName), ["setPad"] = (Action<string>)(v => context.Settings.Set($"pad.{id}", v)),
             });
@@ -42,8 +42,17 @@ public sealed class ModKey
 
     /// <summary>Held now, on the keyboard or a controller.</summary>
     public bool Held =>
+        Click(KeyName) ||
         Enum.TryParse(KeyName, out Keys k) && k != Keys.None && Game.Controls.IsHeld(ControlInput.OfKey(k))
         || !string.IsNullOrEmpty(PadName) && ControlInput.OfController(PadName) is { } p && Game.Controls.IsHeld(p);
+
+    // a mouse button the player chose (on a computer: on a phone a finger would count as one)
+    private static bool Click(string name)
+    {
+        if (name == null || !name.StartsWith("Mouse") || OperatingSystem.IsAndroid()) return false;
+        var m = Mouse.GetState();
+        return (name switch { "MouseLeft" => m.LeftButton, "MouseRight" => m.RightButton, "MouseMiddle" => m.MiddleButton, "Mouse4" => m.XButton1, "Mouse5" => m.XButton2, _ => ButtonState.Released }) == ButtonState.Pressed;
+    }
 
     /// <summary>Just pressed. Call it once each frame.</summary>
     public bool Pressed()

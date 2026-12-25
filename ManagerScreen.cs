@@ -5,49 +5,25 @@ using Triforge.Presentation.Ui;
 
 namespace KeybindManager;
 
-/// <summary>The list of every action with its key and its button: conflicts in red, a new input by pressing it.</summary>
-internal sealed class ManagerScreen(Func<IReadOnlyList<Bind>> read, Extras extras) : ModHdScreen
+/// <summary>The table: Action, KB&amp;M, Controller. Conflicts in red, a new input by pressing it.</summary>
+internal sealed class ManagerScreen(Func<IReadOnlyList<Bind>> read, Extras extras, Action defaults) : ModHdScreen
 {
     private const int Listening = 360;    // updates before it gives up
 
     private abstract record Row;
     private sealed record Title(string Text) : Row;
-    private sealed record Action(Bind Bind) : Row;
-    private sealed record Extra(int Code, string Name) : Row;
-    private sealed record Choice(string Id, string Text) : Row;
+    private sealed record Line(Bind Bind) : Row;
+    private sealed record Reset : Row;
 
     private IReadOnlyList<Bind> _binds = read();
     private List<Row> _rows;
-    private int _row = -1, _left, _back, _calmFor;
-    private bool _pad = Game.Controls.ConnectedControllers().Count > 0, _calm;
+    private int _row = -1, _left, _calmFor;
+    private bool _pad = Game.Controls.ConnectedControllers().Count > 0, _calm, _sure;
     private float _scroll, _height = 1;
     private Rectangle _list;
-    private Extra _choosing;    // the extra button whose action is being chosen
     private string _say = "";
 
-    private List<Row> Rows => _rows ??= Build();
-
-    private List<Row> Build()
-    {
-        var rows = new List<Row>();
-        if (_choosing != null)
-        {
-            rows.Add(new Choice("", "Nothing"));
-            rows.AddRange(_binds.Where(b => b is not NotedBind && b.Scope is "" or "*").Select(b => new Choice(b.Id, $"{b.Owner}: {b.Name}")));
-            return rows;
-        }
-        if (AndroidKeys.Current != null)
-        {
-            rows.Add(new Title("Extra controller buttons"));
-            rows.AddRange(extras.All().Select(e => new Extra(e.Code, e.Name)));
-        }
-        foreach (var g in _binds.GroupBy(b => b.Owner))
-        {
-            rows.Add(new Title(g.Key));
-            rows.AddRange(g.Select(b => new Action(b)));
-        }
-        return rows;
-    }
+    private List<Row> Rows => _rows ??= _binds.Where(b => !b.Hidden).GroupBy(b => b.Owner).SelectMany(g => g.Select(b => (Row)new Line(b)).Prepend(new Title(g.Key))).Append(new Reset()).ToList();
 
     private void Again()
     {
@@ -65,39 +41,32 @@ internal sealed class ManagerScreen(Func<IReadOnlyList<Bind>> read, Extras extra
             if (next < 0 || next >= Rows.Count) break;
             at = next;
         }
-        if (at != _row) _say = "";
+        if (at != _row) (_say, _sure) = ("", false);
         _row = at;
-        Follow();
-    }
-
-    private void Follow()
-    {
         if (_list.Height <= 0) return;
         float top = _row > 0 && Rows[_row - 1] is Title ? _row - 1 : _row;    // with its title
         _scroll = Math.Min(Math.Max(_scroll, (_row + 1) * _height - _list.Height), top * _height);
-        _scroll = Math.Clamp(_scroll, 0, Math.Max(0, Rows.Count * _height - _list.Height));
+        Clamp();
     }
+
+    private void Clamp() => _scroll = Math.Clamp(_scroll, 0, Math.Max(0, Rows.Count * _height - _list.Height));
 
     public override void Update(UiInput input)
     {
+        AndroidKeys.QuietUntil = Environment.TickCount64 + 200;    // here an extra button is only itself
         if (_row < 0) Move(1);
-        if (_left > 0) { Listen(input); return; }
+        if (_left > 0) { Listen(); return; }
         // the press just given is not one for this screen
         if (_calm && ++_calmFor < 90 && (Game.Controls.Held != 0 || input.Keyboard.GetPressedKeyCount() > 0)) return;
         if (_calm) { (_calm, _calmFor) = (false, 0); return; }
 
-        if (input.Back)
-        {
-            if (_choosing == null) { Close(); return; }
-            Done();
-            return;
-        }
+        if (input.Back) { Close(); return; }
         if (input.Up) Move(-1);
         if (input.Down) Move(1);
         if (input.PrevTab) Move(-6);
         if (input.NextTab) Move(6);
-        if (_choosing == null && (input.Left || input.Right)) { _pad = input.Right; _say = ""; }
-        if (input.Wheel != 0) _scroll = Math.Clamp(_scroll - input.Wheel * _height * 2, 0, Math.Max(0, Rows.Count * _height - _list.Height));
+        if (input.Left || input.Right) (_pad, _say) = (input.Right, "");
+        if (input.Wheel != 0) { _scroll -= input.Wheel * _height * 2; Clamp(); }
         bool confirm = input.Confirm;
         if (input.Click)
         {
@@ -105,111 +74,128 @@ internal sealed class ManagerScreen(Func<IReadOnlyList<Bind>> read, Extras extra
             int row = _list.Contains(input.Mouse) && _height > 1 ? (int)((input.Mouse.Y - _list.Y + _scroll) / _height) : -1;
             if (row >= 0 && row < Rows.Count && Rows[row] is not Title)
             {
-                bool pad = _choosing == null && Rows[row] is Action && input.Mouse.X >= PadX || Rows[row] is not Action && _pad;
-                confirm = row == _row && pad == _pad || _choosing != null;
-                (_row, _pad, _say) = (row, pad, "");
+                // a click on a case changes it; on the name it only chooses the row
+                bool onCase = input.Mouse.X >= KeyX - 12 || Rows[row] is Reset;
+                if (row != _row) _sure = false;
+                (_row, _say) = (row, "");
+                if (onCase) _pad = input.Mouse.X >= PadX - 12;
+                confirm = onCase;
             }
         }
         if (_row < 0 || _row >= Rows.Count) return;
         // Y on a controller, Delete on a keyboard
         bool clear = input.Keyboard.IsKeyDown(Keys.Delete) || input.PageUp && !input.Keyboard.IsKeyDown(Keys.PageUp);
-        if (clear) Clear();
+        if (clear && Rows[_row] is Line l)
+        {
+            _say = !l.Bind.CanSet(!_pad) ? Fixed(l.Bind) : Clear(l.Bind) ?? "Cleared.";
+            Again();
+            _calm = true;
+        }
         else if (confirm) Confirm();
+    }
+
+    private static string Fixed(Bind b) => b.Note != "" ? b.Note : "This one cannot be changed.";
+
+    private string Clear(Bind b)
+    {
+        if (!_pad || extras.For(b.Id) == null) return b.Set(!_pad, "");
+        extras.Give(b.Id, null);    // its extra button first
+        return null;
     }
 
     private void Confirm()
     {
         switch (Rows[_row])
         {
-            case Choice c:
-                extras.SetTarget(_choosing.Code, c.Id);
-                Done();
+            case Reset when !_sure:
+                (_sure, _say) = (true, "Once more to put Triforge's own keys and buttons back. Your mods' keys stay.");
                 break;
-            case Extra e:
-                (_back, _choosing, _rows) = (_row, e, null);
-                _row = Math.Max(0, Rows.FindIndex(r => r is Choice c && c.Id == extras.Target(e.Code)));
-                _scroll = 0;
-                Follow();
+            case Reset:
+                defaults();
+                Again();
+                (_sure, _say, _calm) = (false, "Done.", true);
                 break;
-            case Action a when !a.Bind.CanSet(!_pad):
-                _say = a.Bind.Note != "" ? a.Bind.Note : "This one cannot be changed.";
+            case Line l when !l.Bind.CanSet(!_pad):
+                _say = Fixed(l.Bind);
                 break;
-            case Action:
+            case Line:
                 Game.Controls.StartListening();
-                _left = Listening;
-                _say = "";
+                AndroidKeys.TakePressed();
+                Mouse.Read();
+                (_left, _say) = (Listening, "");
                 break;
         }
     }
 
-    private void Done()
+    private void Listen()
     {
-        (_choosing, _rows, _row, _scroll, _calm) = (null, null, _back, 0, true);
-        Follow();
-    }
-
-    private void Clear()
-    {
-        if (Rows[_row] is Extra e) extras.SetTarget(e.Code, "");
-        else if (Rows[_row] is Action a) _say = a.Bind.CanSet(!_pad) ? a.Bind.Set(!_pad, null) ?? "Cleared." : a.Bind.Note;
-        Again();
-        _calm = true;
-    }
-
-    private void Listen(UiInput input)
-    {
-        var bind = ((Action)Rows[_row]).Bind;
+        var bind = ((Line)Rows[_row]).Bind;
         var got = Game.Controls.Listen();
-        if (got == null && --_left > 0) return;
-        if (got?.Key == Keys.Escape) got = null;
-        if (got != null && got.IsKeyboard == _pad)    // the other device: go on waiting
-        {
-            _say = _pad ? "Press a button on the controller. Esc cancels." : "Press a key on a keyboard. Esc cancels.";
-            return;
-        }
-        _left = 0;
-        _calm = true;
-        if (got == null) { _say = "Nothing changed."; return; }
-        string told = bind.Set(!_pad, got);
+        Mouse.Read();
+        string word = got != null ? Words.From(got) : null, wait = null;
+        bool keyboard = got?.IsKeyboard ?? true;
+        int? extra = AndroidKeys.TakePressed();
+        if (got?.Key == Keys.Escape) { Stop("Nothing changed."); return; }
+        if (extra is { } code) (word, keyboard) = (Words.OfExtra(code), false);
+        else if (got == null && Mouse.Pressed() is { } click) word = click;
+
+        if (word == null) { if (--_left <= 0) Stop("Nothing changed."); return; }
+        if (keyboard == _pad) wait = _pad ? "Press a button on the controller." : "Press a key or a mouse button.";
+        else if (keyboard && BindList.Reserved(word) is { } what) wait = $"{Words.Show(word, true)} is Triforge's {what}. Press another.";
+        else if (Mouse.Is(word) && !bind.TakesMouse) wait = "This one only takes keys, not the mouse.";
+        else if (extra != null && !bind.TakesExtra && Extras.ActsAs(bind) == null) wait = "Give this a usual button first: an extra one then does the same.";
+        if (wait != null) { _say = wait; return; }
+
+        string told;
+        if (extra is { } c && !bind.TakesExtra) { extras.Give(bind.Id, c); told = $"{Extras.NameOf(c)} does it too."; }
+        else told = bind.Set(!_pad, word);
         Again();
         var with = BindList.Conflicts(bind, !_pad, _binds.Where(b => b.Id != bind.Id).ToList());
-        _say = told ?? (with.Count > 0 ? "Also used by " + string.Join(", ", with) : "Changed.");
+        Stop(with.Count > 0 ? "Also used by: " + string.Join(", ", with) : told ?? "Changed.");
     }
+
+    private void Stop(string say) => (_left, _calm, _say) = (0, true, say);
 
     // ---------------------------------------------------------------- drawing
 
-    private float KeyX => _list.X + _list.Width * 0.48f;
-    private float PadX => _list.X + _list.Width * 0.74f;
+    private float KeyX => _list.X + _list.Width * 0.46f;
+    private float PadX => _list.X + _list.Width * 0.73f;
 
-    private int CountConflicts() => _binds.SelectMany(b => new[] { true, false }.Select(k => (b, k))).Count(x => BindList.Conflicts(x.b, x.k, _binds).Count > 0);
+    private string Shown(Bind b, bool keyboard)
+    {
+        string own = string.Join(" + ", b.Get(keyboard).Split(" + ").Select(w => Words.Show(w, keyboard)));
+        return !keyboard && extras.For(b.Id) is { } c ? $"{own}, {Extras.NameOf(c)}" : own;
+    }
 
     public override void Draw(UiPainter p)
     {
         float s = p.S, margin = 40 * s;
         p.Background();
-        float x = margin + p.Text(_choosing == null ? "Keys and buttons" : $"{_choosing.Name} does...", margin, 22 * s, UiTheme.Gold, UiTextSize.Title) + 24 * s;
-        int clash = CountConflicts();
-        if (_choosing == null)
-            p.TextRight(clash == 0 ? "No conflicts" : "Conflicts found", p.Width - margin, 34 * s, clash == 0 ? UiTheme.Ok : UiTheme.Bad);
+        p.Text("Keybinds", margin, 22 * s, UiTheme.Gold, UiTextSize.Title);
+        bool clash = _binds.Any(b => !b.Hidden && (BindList.Conflicts(b, true, _binds).Count > 0 || BindList.Conflicts(b, false, _binds).Count > 0));
+        p.TextRight(clash ? "Conflicts found" : "No conflicts", p.Width - margin, 34 * s, clash ? UiTheme.Bad : UiTheme.Ok);
 
         _height = p.LineHeight(UiTextSize.Normal) + 14 * s;
-        float top = 78 * s, foot = p.Height - 112 * s;
-        _list = new Rectangle((int)margin, (int)(top + p.LineHeight(UiTextSize.Small) + 8 * s), (int)(p.Width - 2 * margin), 0);
+        float top = 74 * s, foot = p.Height - 112 * s, head = p.LineHeight(UiTextSize.Normal) + 12 * s;
+        _list = new Rectangle((int)margin, (int)(top + head + 4 * s), (int)(p.Width - 2 * margin), 0);
         _list.Height = (int)(foot - _list.Y);
-        if (_choosing == null)
-        {
-            p.Text("Keyboard", KeyX, top, _pad ? UiTheme.Dim : UiTheme.Gold, UiTextSize.Small);
-            p.Text("Controller", PadX, top, _pad ? UiTheme.Gold : UiTheme.Dim, UiTextSize.Small);
-        }
-        Follow2();
+        int bar = (int)(14 * s), line = Math.Max(1, (int)(2 * s));
+        p.Fill(new Rectangle(_list.X, (int)top, _list.Width - bar, (int)head), UiTheme.RowSel);
+        p.Text("Action", _list.X + 14 * s, top + 6 * s, UiTheme.GoldLight);
+        p.Text("KB&M", KeyX, top + 6 * s, UiTheme.GoldLight);
+        p.Text("Controller", PadX, top + 6 * s, UiTheme.GoldLight);
+
+        Clamp();
         p.Clip(_list);
         for (int i = 0; i < Rows.Count; i++)
         {
             float y = _list.Y + i * _height - _scroll;
             if (y > _list.Bottom || y + _height < _list.Y) continue;
-            DrawRow(p, Rows[i], i == _row, new Rectangle(_list.X, (int)y, _list.Width - (int)(14 * s), (int)(_height - 4 * s)));
+            DrawRow(p, Rows[i], i == _row, new Rectangle(_list.X, (int)y, _list.Width - bar, (int)(_height - 3 * s)));
         }
         p.Clip(null);
+        foreach (float x in new[] { KeyX, PadX })
+            p.Fill(new Rectangle((int)(x - 14 * s), (int)top, line, (int)(_list.Bottom - top)), UiTheme.SectionLine);
         float all = Rows.Count * _height;
         if (all > _list.Height)
         {
@@ -221,71 +207,41 @@ internal sealed class ManagerScreen(Func<IReadOnlyList<Bind>> read, Extras extra
         var (text, color) = Help();
         p.Text(p.Ellipsis(text, p.Width - 2 * margin, UiTextSize.Normal), margin, foot + 14 * s, color);
         string K(string name) => Game.Texts.Engine["keys." + name].Text;
-        x = margin;
-        float hy = p.Height - 40 * s;
-        if (_left > 0) { p.Text("Waiting for a press...", x, hy, UiTheme.Dim, UiTextSize.Small); return; }
-        x += p.Hints(x, hy, (K("updown"), "Choose"), (K("confirm"), _choosing != null ? "Give this" : "Change"));
-        if (_choosing == null)
-        {
-            x += p.GameButton(Triforge.Api.Buttons.Y, x, hy + p.LineHeight(UiTextSize.Small) / 2) + 6 * s;
-            x += p.Text("Clear", x, hy, UiTheme.Dim, UiTextSize.Small) + 20 * s;
-        }
-        p.Hints(x, hy, (K("back"), _choosing != null ? "Cancel" : "Close"));
+        float hx = margin, hy = p.Height - 40 * s;
+        if (_left > 0) { p.Text("Waiting for a press...", hx, hy, UiTheme.Dim, UiTextSize.Small); return; }
+        hx += p.Hints(hx, hy, (K("updown"), "Choose"), (K("leftright"), "Column"), (K("confirm"), "Change"));
+        hx += p.GameButton(Triforge.Api.Buttons.Y, hx, hy + p.LineHeight(UiTextSize.Small) / 2) + 6 * s;
+        hx += p.Text("Clear", hx, hy, UiTheme.Dim, UiTextSize.Small) + 20 * s;
+        p.Hints(hx, hy, (K("back"), "Close"));
     }
-
-    // (the window may have changed size)
-    private void Follow2() => _scroll = Math.Clamp(_scroll, 0, Math.Max(0, Rows.Count * _height - _list.Height));
 
     private void DrawRow(UiPainter p, Row row, bool on, Rectangle box)
     {
         float s = p.S, ty = box.Y + 5 * s;
-        if (row is Title t) { p.Text(t.Text, box.X, ty, UiTheme.Gold); return; }
-        p.Round(box, on ? UiTheme.RowSel : UiTheme.Row, 5 * s);
+        if (row is Title t) { p.Text(t.Text, box.X + 2 * s, ty, UiTheme.Gold); return; }
+        p.Fill(box, on ? UiTheme.RowSel : UiTheme.Row);
         float x = box.X + 14 * s;
-        switch (row)
+        if (row is Reset) { p.Text("Put everything back to Triforge's defaults", x, ty, on ? UiTheme.GoldLight : UiTheme.Dim); return; }
+        var b = ((Line)row).Bind;
+        p.Text(p.Ellipsis(b.Name, KeyX - x - 24 * s, UiTextSize.Normal), x, ty, on ? UiTheme.GoldLight : UiTheme.Text);
+        foreach (bool pad in new[] { false, true })
         {
-            case Choice c:
-                p.Text(c.Text, x, ty, on ? UiTheme.GoldLight : UiTheme.Text);
-                if (extras.Target(_choosing.Code) == c.Id) p.Check(new Vector2(box.Right - 20 * s, box.Center.Y), 9 * s, UiTheme.Ok);
-                break;
-            case Extra e:
-                p.Text(e.Name, x, ty, on ? UiTheme.GoldLight : UiTheme.Text);
-                var target = _binds.FirstOrDefault(b => b.Id == extras.Target(e.Code));
-                p.Text(p.Ellipsis(target == null ? "Nothing" : $"{target.Owner}: {target.Name}", box.Right - KeyX - 14 * s, UiTextSize.Normal), KeyX, ty, target == null ? UiTheme.Dim : UiTheme.Text);
-                break;
-            case Action a:
-                p.Text(p.Ellipsis(a.Bind.Name, KeyX - x - 10 * s, UiTextSize.Normal), x, ty, on ? UiTheme.GoldLight : UiTheme.Text);
-                foreach (bool pad in new[] { false, true })
-                {
-                    float cx = pad ? PadX : KeyX, cw = _list.Width * 0.24f;
-                    bool here = on && pad == _pad, clash = BindList.Conflicts(a.Bind, !pad, _binds).Count > 0;
-                    if (here) p.RoundFrame(new Rectangle((int)(cx - 10 * s), box.Y + (int)(2 * s), (int)cw, box.Height - (int)(4 * s)), UiTheme.Gold, 4 * s);
-                    string shown = here && _left > 0 ? "Press..." : a.Bind.Show(!pad) is { Length: > 0 } v ? v : a.Bind.CanSet(!pad) ? "-" : "";
-                    p.Text(p.Ellipsis(shown + (clash ? "  !" : ""), cw - 20 * s, UiTextSize.Normal), cx, ty, clash ? UiTheme.Bad : a.Bind.CanSet(!pad) ? UiTheme.Text : UiTheme.Dim);
-                }
-                break;
+            float cx = pad ? PadX : KeyX, cw = (pad ? box.Right : PadX - 14 * s) - cx;
+            bool here = on && pad == _pad, clash = BindList.Conflicts(b, !pad, _binds).Count > 0;
+            if (here) p.RoundFrame(new Rectangle((int)(cx - 8 * s), box.Y + (int)(2 * s), (int)cw, box.Height - (int)(4 * s)), UiTheme.Gold, 4 * s);
+            string shown = here && _left > 0 ? "Press..." : Shown(b, !pad) is { Length: > 0 } v ? v : b.CanSet(!pad) ? "-" : "";
+            p.Text(p.Ellipsis(shown + (clash ? "  !" : ""), cw - 18 * s, UiTextSize.Normal), cx, ty, clash ? UiTheme.Bad : b.CanSet(!pad) ? UiTheme.Text : UiTheme.Dim);
         }
     }
 
     // the line under the list: what just happened, else what is to know of the chosen row
     private (string, Color) Help()
     {
-        if (_left > 0) return (_say != "" ? _say : _pad ? "Press the new button on the controller. Esc cancels." : "Press the new key. Esc cancels.", UiTheme.Gold);
         if (_say != "") return (_say, UiTheme.Gold);
-        if (_row < 0 || _row >= Rows.Count) return ("", UiTheme.Dim);
-        switch (Rows[_row])
-        {
-            case Extra e when AndroidKeys.Current is { CanAct: false }:
-                return ("Extra buttons do not work on this version of Triforge.", UiTheme.Bad);
-            case Extra e when extras.Target(e.Code) != "" && extras.ActsAs(e.Code) == null:
-                return ("That action has no key or button this one can stand for. Give it one below.", UiTheme.Bad);
-            case Extra:
-                return ("Choose what this button does. It follows the action's own button.", UiTheme.HelpText);
-            case Action a:
-                var with = BindList.Conflicts(a.Bind, !_pad, _binds);
-                return with.Count > 0 ? ("Also used by " + string.Join(", ", with), UiTheme.Bad) : (a.Bind.Note, UiTheme.HelpText);
-            default:
-                return ("", UiTheme.Dim);
-        }
+        if (_left > 0) return (_pad ? "Press the new button on the controller. Esc cancels." : "Press the new key or mouse button. Esc cancels.", UiTheme.Gold);
+        if (_row < 0 || _row >= Rows.Count || Rows[_row] is not Line l) return ("", UiTheme.Dim);
+        if (_pad && extras.For(l.Bind.Id) != null && AndroidKeys.Current is { CanAct: false }) return ("Its extra button does not work on this version of Triforge.", UiTheme.Bad);
+        var with = BindList.Conflicts(l.Bind, !_pad, _binds);
+        return with.Count > 0 ? ("Also used by: " + string.Join(", ", with), UiTheme.Bad) : (l.Bind.Note, UiTheme.HelpText);
     }
 }

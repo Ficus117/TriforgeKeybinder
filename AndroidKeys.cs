@@ -21,7 +21,22 @@ internal sealed class AndroidKeys
     private Delegate _handler;
     private readonly HashSet<(string, string)> _held = new(), _tapped = new();
     private readonly Dictionary<int, (int Code, bool Pad)> _acting = new();
+    private readonly HashSet<int> _down = new();
+    private int? _pressed;
     private bool _canAct = true;
+
+    public static bool IsDown(int code)
+    {
+        if (s_current is not { } k || Environment.TickCount64 < QuietUntil) return false;
+        lock (k._held) return k._down.Contains(code);
+    }
+
+    /// <summary>The extra button pressed since the last call, or null.</summary>
+    public static int? TakePressed()
+    {
+        if (s_current is not { } k) return null;
+        lock (k._held) { var p = k._pressed; k._pressed = null; return p; }
+    }
 
     /// <summary>The one listening, or null (not on Android, or not possible).</summary>
     public static AndroidKeys Current => s_current;
@@ -78,7 +93,12 @@ internal sealed class AndroidKeys
             string action = Get(e, "Action")?.ToString(), device = Get(Get(e, "Device"), "Name") as string;
             Note((string.IsNullOrEmpty(device) ? "Unknown device" : device, $"{code} (key {number}, scan {Get(e, "ScanCode")})"), action);
             if (!pad || !Extras.IsExtra(number)) return;
-            _extras.Seen(number);
+            lock (_held)
+            {
+                if (action == "Down") { if (_down.Add(number)) _pressed = number; }
+                else if (action == "Up") _down.Remove(number);
+            }
+            if (_extras.IsUsed(Words.OfExtra(number))) { handled.SetValue(args, true); return; }    // the actions read it themselves
             if (action == "Down")
             {
                 if (_acting.ContainsKey(number)) { handled.SetValue(args, true); return; }    // held: Android says it again

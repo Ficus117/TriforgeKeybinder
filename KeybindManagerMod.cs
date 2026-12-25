@@ -11,23 +11,36 @@ public sealed class KeybindManagerMod : Mod
 {
     public override string Id => "KeybindManager";
     public override string Name => "Keybind Manager";
-    public override Version Version => new(0, 2, 0);
+    public override Version Version => new(0, 4, 1);
     public override string Author => "Ficus117";
-    public override string Description => "Shows every key and button in one list, Triforge's and your mods', warns when two clash and lets you change them. Gives an action to extra controller buttons (Home, Back) on Android.";
+    public override string Description => "One table for every action: swing, dash, read, lift, grab... each with its own key or mouse button and its own controller button, your mods' keys too. One button can do several things by what Link faces. Shows which ones clash. On Android, a controller's extra buttons (Home, Back) can be used.";
 
     private BindList _list;
     private Extras _extras;
     private IReadOnlyList<Bind> _binds = Array.Empty<Bind>();
     private int _wait;
-    private bool _told;
+    private bool _told, _failed;
+    private ActionLayer _layer;
+    private long _last;
 
     public override void LoadServer(ModServer server) { }
 
     public override void Load(ModContext context)
     {
-        _list = new BindList(context.Settings, Id);
+        bool actions = EngineBinds.Works && World.Works;
+        _list = new BindList(context.Settings, Id, actions);
         _extras = new Extras(context.Settings, () => _binds);
-        context.AddMenu("Keys and buttons", () => new ManagerScreen(Refresh, _extras));
+        var own = context.Settings;
+        ManagerScreen Screen() => new(Refresh, _extras, () => EngineBinds.Defaults(own));
+        context.AddMenu("Keybinds", Screen);
+        if (actions)
+        {
+            ControlsLine.Put(() => Game.Ui.Screens.Open(Screen()), Log);
+            EngineBinds.Start(own);
+            _layer = new ActionLayer(new World(), (id, keyboard) => own.Get($"act.{id}.{(keyboard ? "key" : "pad")}", ""), Words.Held);
+            Game.Events.Input.Read.Subscribe(Play);
+        }
+        else Log("This version of Triforge keeps its buttons to itself: its actions cannot be bound one by one.");
         context.AddMenu("Button tester", () => new TesterScreen(new Devices(), Log));
         Game.Ui.Hud.Add(_ => Watch());
     }
@@ -44,6 +57,27 @@ public sealed class KeybindManagerMod : Mod
         if (!_told) Log("The other mods cannot be listed on this version of Triforge.");
         _told = true;
         return Array.Empty<Mod>();
+    }
+
+    // Before each frame of the game: the buttons it gets come from the actions. The directions stay Triforge's (a stick too),
+    // and so does what comes from elsewhere (the buttons on a touch screen, other mods).
+    private void Play(InputArgs e)
+    {
+        if (_failed) return;
+        try
+        {
+            long now = Environment.TickCount64;
+            if (now - _last > 200) _layer.Resume();    // a screen was open, or the game was not running
+            _last = now;
+            Mouse.Read();
+            var player = Game.Controls.Held;
+            e.Held = _layer.Step(ActionLayer.OnlyDirections(e.Held) | e.Held & ~player | e.Held & EngineBinds.Touch);
+        }
+        catch (Exception ex)
+        {
+            _failed = true;
+            Log("The actions stopped, Triforge's own twelve buttons are back: " + ex);
+        }
     }
 
     // Android's view can come late, or change.

@@ -2,5 +2,5 @@
   "license": "MIT",
   "website": "https://github.com/Ficus117/TriforgeKeybinder",
   "tags": ["controls", "controller"],
-  "changes": "0.2.0: every key and button in one list, conflicts, new keys, and actions for a controller's extra buttons on Android. 0.1.0: the button tester."
+  "changes": "0.4.1: only mods that work with the Keybind Manager are listed. 0.4.0: one table for every action (Action, KB&M, Controller), in place of Change buttons; one button for several actions; mouse buttons. 0.3.0: the manager opens from Options > Controls too. 0.2.0: every key and button in one list, conflicts, new keys, and actions for a controller's extra buttons on Android. 0.1.0: the button tester."
 }
