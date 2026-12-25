@@ -17,7 +17,7 @@ It replaces **Change buttons** in Options > Controls with one table: **Action | 
 
 ## Install
 
-**[Download KeybindManager-0.4.1.tfmod](https://github.com/Ficus117/TriforgeKeybinder/raw/main/download/KeybindManager-0.4.1.tfmod)**
+**[Download KeybindManager-0.4.2.tfmod](https://github.com/Ficus117/TriforgeKeybinder/raw/main/download/KeybindManager-0.4.2.tfmod)**
 
 In the Triforge launcher: **My mods** > **+ Add a .tfmod**, then **Install...** and tick a profile.
 In the game: **Options > Controls > Keybinds**. Your present buttons are kept until you change them.

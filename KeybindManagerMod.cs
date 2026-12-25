@@ -11,7 +11,7 @@ public sealed class KeybindManagerMod : Mod
 {
     public override string Id => "KeybindManager";
     public override string Name => "Keybind Manager";
-    public override Version Version => new(0, 4, 1);
+    public override Version Version => new(0, 4, 2);
     public override string Author => "Ficus117";
     public override string Description => "One table for every action: swing, dash, read, lift, grab... each with its own key or mouse button and its own controller button, your mods' keys too. One button can do several things by what Link faces. Shows which ones clash. On Android, a controller's extra buttons (Home, Back) can be used.";
 
@@ -19,7 +19,8 @@ public sealed class KeybindManagerMod : Mod
     private Extras _extras;
     private IReadOnlyList<Bind> _binds = Array.Empty<Bind>();
     private int _wait;
-    private bool _told, _failed;
+    private bool _told, _failed, _first;
+    private Action<InputArgs> _play;
     private ActionLayer _layer;
     private long _last;
 
@@ -38,14 +39,19 @@ public sealed class KeybindManagerMod : Mod
             ControlsLine.Put(() => Game.Ui.Screens.Open(Screen()), Log);
             EngineBinds.Start(own);
             _layer = new ActionLayer(new World(), (id, keyboard) => own.Get($"act.{id}.{(keyboard ? "key" : "pad")}", ""), Words.Held);
-            Game.Events.Input.Read.Subscribe(Play);
+            Game.Events.Input.Read.Subscribe(_play = Play);
         }
         else Log("This version of Triforge keeps its buttons to itself: its actions cannot be bound one by one.");
         context.AddMenu("Button tester", () => new TesterScreen(new Devices(), Log));
         Game.Ui.Hud.Add(_ => Watch());
     }
 
-    public override void PostLoad(ModContext context) => Refresh();
+    public override void PostLoad(ModContext context)
+    {
+        Refresh();
+        if (_layer != null && !(_first = FirstInLine.Put(Game.Events.Input.Read, _play)))
+            Log("This version of Triforge does not let this mod read the buttons before the others.");
+    }
 
     private IReadOnlyList<Bind> Refresh() => _binds = _list.Read(LoadedMods());
 
@@ -71,7 +77,8 @@ public sealed class KeybindManagerMod : Mod
             _last = now;
             Mouse.Read();
             var player = Game.Controls.Held;
-            e.Held = _layer.Step(ActionLayer.OnlyDirections(e.Held) | e.Held & ~player | e.Held & EngineBinds.Touch);
+            var taken = _first ? Buttons.None : player & ~e.Held;    // (what a mod before this one took out stays out)
+            e.Held = _layer.Step(ActionLayer.OnlyDirections(e.Held) | e.Held & ~player | e.Held & EngineBinds.Touch) & ~taken;
         }
         catch (Exception ex)
         {
