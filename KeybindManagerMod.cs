@@ -13,7 +13,24 @@ public sealed class KeybindManagerMod : Mod
     public override string Name => "Keybind Manager";
     public override Version Version => new(0, 4, 3);
     public override string Author => "Ficus117";
-    public override string Description => "One table for every action: swing, dash, read, lift, grab... each with its own key or mouse button and its own controller button, your mods' keys too. One button can do several things by what Link faces. Shows which ones clash. On Android, a controller's extra buttons (Home, Back) can be used.";
+    public override string Description =>
+        "Give each action its own key and button: swing, dash, talk, read, lift, grab and more, each set apart from the others.\n" +
+        "\n" +
+        "- One table with three columns: the action, its key or mouse button, its controller button. Open it from Options > Controls > Keybinds.\n" +
+        "- One button can do several things. Put swing, read, talk and lift together: Link does what fits what he faces, and swings when nothing does.\n" +
+        "- Two actions that clash are shown in red, with the name of the other one.\n" +
+        "- Save and quit and the pause menu are in the table too. Each can take several buttons held together.\n" +
+        "- The keys of mods made to work with it are in the same table, such as Item Map and Checklist and Cheats.\n" +
+        "- A button tester shows what each button of your controller sends.\n" +
+        "- On Android, extra controller buttons such as Home and Back can be used.\n" +
+        "\n" +
+        "Your present buttons stay as they are until you change them.\n" +
+        "\n" +
+        "GOOD TO KNOW\n" +
+        "- It takes the place of Change buttons in Options > Controls.\n" +
+        "- Mouse buttons work on computers only, and not for moving, the pause menu or Save and quit.\n" +
+        "- Mods that do not work with it are not listed, and their keys are not checked.\n" +
+        "- Some controllers' back paddles only copy another button. No mod can tell the two apart; the button tester shows which yours do.";
 
     private BindList _list;
     private Extras _extras;
