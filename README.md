@@ -1,6 +1,6 @@
 # Keybind Manager
 
-A mod for [Triforge](https://github.com/Lejiww/Triforge) 1.0.0 (modding API 14.3).
+A mod for [Triforge](https://github.com/Lejiww/Triforge) 1.0.4 (modding API 14.4).
 
 It replaces **Change buttons** in Options > Controls with one table: **Action | KB&M | Controller**.
 
@@ -9,6 +9,7 @@ It replaces **Change buttons** in Options > Controls with one table: **Action | 
 - **One button can do several things.** Put swing sword, read, talk and lift on the same button: Link does what fits
   what he faces, and swings when nothing does.
 - **Conflicts in red**, with the name of what else uses the key. Triforge's reserved keys (save states, pause...) count.
+- **Save and quit, and the pause menu**, take several inputs held together (two to four to save and quit, up to four to pause).
 - **Your mods' keys** are in the same table, for the mods that work with it.
 - **Extra controller buttons (Android)**: Home, Back and other buttons Triforge does not know can be used.
 - **A button tester** (Options > Mods > Keybind Manager) shows what each button of your controller sends.
@@ -17,7 +18,7 @@ It replaces **Change buttons** in Options > Controls with one table: **Action | 
 
 ## Install
 
-**[Download KeybindManager-0.4.2.tfmod](https://github.com/Ficus117/TriforgeKeybinder/raw/main/download/KeybindManager-0.4.2.tfmod)**
+**[Download KeybindManager-0.4.3.tfmod](https://github.com/Ficus117/TriforgeKeybinder/raw/main/download/KeybindManager-0.4.3.tfmod)**
 
 In the Triforge launcher: **My mods** > **+ Add a .tfmod**, then **Install...** and tick a profile.
 In the game: **Options > Controls > Keybinds**. Your present buttons are kept until you change them.

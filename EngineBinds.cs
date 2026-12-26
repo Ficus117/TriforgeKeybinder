@@ -37,8 +37,73 @@ internal static class EngineBinds
 
     public static string PutMenu(bool keyboard, string word)
     {
-        kBindings.GetMethod("SetMenu", Any).Invoke(null, new[] { keyboard, Raw(word, keyboard), Raw("", keyboard) });
+        kBindings.GetMethod("SetMenu", Any).Invoke(null, new object[] { keyboard, RawAll(word, keyboard) });
         return null;
+    }
+
+    // ---- what Triforge 1.0.4 brought: several inputs held together, saving and quitting at once, two buttons of the menus' own
+
+    private const string Plus = " + ";
+    private static readonly MethodInfo s_quit = kBindings?.GetMethod("QuitInputs", Any), s_setQuit = kBindings?.GetMethod("SetQuit", Any), s_heldNow = kBindings?.GetMethod("HeldNow", Any);
+
+    /// <summary>The pause menu, and saving and quitting, can take several inputs held together.</summary>
+    public static bool HoldsTogether => s_quit != null && s_setQuit != null && s_heldNow != null;
+
+    /// <summary>The inputs that save and quit, held together ("C + V"...; "": none).</summary>
+    public static string Quit(bool keyboard) => string.Join(Plus, WordsOf(s_quit.Invoke(null, new object[] { keyboard })));
+
+    public static string PutQuit(bool keyboard, string words)
+    {
+        s_setQuit.Invoke(null, new object[] { keyboard, RawAll(words, keyboard) });
+        return null;
+    }
+
+    /// <summary>Every input held now on the keyboard, or on the controllers.</summary>
+    public static HashSet<string> HeldNow(bool keyboard) => WordsOf(s_heldNow.Invoke(null, new object[] { keyboard })).ToHashSet();
+
+    public static string Together(IEnumerable<string> words) => string.Join(Plus, words);
+
+    private static Array RawAll(string words, bool keyboard)
+    {
+        var raw = words.Split(Plus, StringSplitOptions.RemoveEmptyEntries).Select(w => Raw(w, keyboard)).ToArray();
+        var all = Array.CreateInstance(s_raw.FieldType, raw.Length);
+        raw.CopyTo(all, 0);
+        return all;
+    }
+
+    private static IEnumerable<string> WordsOf(object raws) => ((System.Collections.IEnumerable)raws).Cast<object>().Select(WordOf).Where(w => w != "");
+
+    private static readonly ConstructorInfo s_input = s_raw == null ? null : typeof(ControlInput).GetConstructor(Any, new[] { s_raw.FieldType });
+    private static string WordOf(object raw) => Words.From((ControlInput)s_input.Invoke(new[] { raw }));
+
+    // What confirms and goes back in the menus, where the player chose others than the game's A and B (the launcher follows
+    // them too). It wins over A and B there, so it has to be the table's Confirm and Back.
+    private static Array Chosen(bool keyboard) => (Array)kBindings.GetField(keyboard ? "s_chosenKeyboard" : "s_chosenController", Any)?.GetValue(null);
+
+    /// <summary>Two buttons chosen for the menus without this mod: the table takes them.</summary>
+    public static void TakeMenus(ModSettings own)
+    {
+        var inMenus = kBindings.GetMethod("InMenus", Any);
+        bool any = false;
+        foreach (bool keyboard in new[] { true, false })
+        {
+            if (inMenus == null || Chosen(keyboard) is not { } chosen || !WordsOf(chosen).Any()) continue;
+            var now = (Array)inMenus.Invoke(null, new object[] { keyboard });
+            foreach (var (id, b) in new[] { ("confirm", Buttons.A), ("cancel", Buttons.B) })
+                own.Set($"act.{id}.{(keyboard ? "key" : "pad")}", WordOf(now.GetValue(Array.IndexOf(kOrder, b))));
+            any = true;
+        }
+        if (any) Follow(own);
+    }
+
+    private static void Choose(bool keyboard, string confirm, string back)
+    {
+        if (Chosen(keyboard) is not { } chosen) return;
+        ControlInput Usual(Buttons b) => keyboard ? Game.Controls.DefaultKeyboard(b) : Game.Controls.DefaultController(b);
+        bool usual = confirm == Words.From(Usual(Buttons.A)) && back == Words.From(Usual(Buttons.B));
+        bool both = !usual && confirm != back && Words.Input(confirm, keyboard) != null && Words.Input(back, keyboard) != null;
+        chosen.SetValue(Raw(both ? confirm : "", keyboard), 0);
+        chosen.SetValue(Raw(both ? back : "", keyboard), 1);
     }
 
     /// <summary>The first time: each action gets the input of the console's button that did it, so nothing changes.</summary>
@@ -57,7 +122,8 @@ internal static class EngineBinds
     public static void Defaults(ModSettings own)
     {
         Game.Controls.ResetAll();
-        Game.Controls.ResetMenu();
+        if (kBindings.GetMethod("ResetOthers", Any) is { } others) others.Invoke(null, null);
+        else Game.Controls.ResetMenu();
         own.Set("act.made", 0);
         Start(own);
     }
@@ -73,6 +139,7 @@ internal static class EngineBinds
             Write(Buttons.B, keyboard, back);
             foreach (string id in new[] { "item", "inventory", "map", "save", "l", "r" })
                 Write(GameAction.Of(id).Button, keyboard, Of(id) is var w && (w == confirm || w == back) ? "" : w);
+            Choose(keyboard, confirm, back);
         }
         Save();
     }

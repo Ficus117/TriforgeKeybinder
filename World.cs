@@ -17,6 +17,7 @@ internal sealed class World : IWorld
     private (byte, byte, byte, byte, byte, byte) _was;
 
     public bool Playing => Ram.main_module_index is 7 or 9 or 11;
+    public bool InFile => Ram.main_module_index is >= 5 and not 20;
     public bool InText => Ram.main_module_index == 14 && Ram.submodule_index == 2;
     public bool Carrying => (Ram.link_state_bits & 0x80) != 0;
     public bool Swimming => Ram.link_player_handler_state == 4;

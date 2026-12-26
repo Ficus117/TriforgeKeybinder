@@ -61,6 +61,8 @@ public abstract class Bind
 
     public abstract string Get(bool keyboard);
     public virtual bool CanSet(bool keyboard) => true;
+    /// <summary>It takes several inputs held together ("C + V").</summary>
+    public virtual bool HoldsTogether => false;
     /// <summary>It takes the mouse's buttons.</summary>
     public virtual bool TakesMouse => false;
     /// <summary>It takes a controller's extra button itself (else that button stands for the action's own one).</summary>
@@ -90,8 +92,17 @@ internal sealed class MoveBind(Buttons b) : Bind
 /// <summary>The pause menu.</summary>
 internal sealed class MenuBind : Bind
 {
+    public override bool HoldsTogether => EngineBinds.HoldsTogether;
     public override string Get(bool keyboard) => string.Join(" + ", (keyboard ? Game.Controls.MenuKeyboard : Game.Controls.MenuController).Select(Words.From));
     public override string Set(bool keyboard, string word) => word == "" && !keyboard ? "The pause menu keeps a button. Choose another instead." : EngineBinds.PutMenu(keyboard, word == "" ? "Escape" : word);
+}
+
+/// <summary>Saving and going back to the game files at once: several inputs held together.</summary>
+internal sealed class QuitBind : Bind
+{
+    public override bool HoldsTogether => true;
+    public override string Get(bool keyboard) => EngineBinds.Quit(keyboard);
+    public override string Set(bool keyboard, string word) => EngineBinds.PutQuit(keyboard, word);
 }
 
 /// <summary>A key another mod keeps in its own settings, which it reads each time: changed there, it applies at once.</summary>
@@ -158,6 +169,8 @@ internal sealed class BindList(ModSettings own, string self, bool actions = true
             foreach (var a in GameAction.All)
                 all.Add(new ActionBind(own, a) { Id = "act." + a.Id, Owner = a.Group, Name = a.Name, Scope = a.Kind == ActKind.Menu ? "menu" : "", Note = a.Note });
             all.Add(new MenuBind { Id = "menu.pause", Owner = "Menus and text", Name = "Pause menu", Scope = "*", Note = "Esc always opens it too." });
+            if (EngineBinds.HoldsTogether)
+                all.Add(new QuitBind { Id = "menu.quit", Owner = "Menus and text", Name = "Save and quit", Scope = "*", Note = "Two to four held together: saves, then back to the game files." });
         }
         var told = AppDomain.CurrentDomain.GetData(Shared) as IList<IDictionary<string, object>>;
         foreach (var mod in mods.Where(m => m.Id != self).OrderBy(m => m.Name))

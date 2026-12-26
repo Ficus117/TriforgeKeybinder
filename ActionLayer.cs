@@ -8,6 +8,8 @@ internal interface IWorld
 {
     /// <summary>Link walks about (not a menu, a text, the title).</summary>
     bool Playing { get; }
+    /// <summary>A game file is played (not the title, the game files, the opening scenes).</summary>
+    bool InFile { get; }
     bool InText { get; }
     bool Carrying { get; }
     bool Swimming { get; }

@@ -11,7 +11,7 @@ public sealed class KeybindManagerMod : Mod
 {
     public override string Id => "KeybindManager";
     public override string Name => "Keybind Manager";
-    public override Version Version => new(0, 4, 2);
+    public override Version Version => new(0, 4, 3);
     public override string Author => "Ficus117";
     public override string Description => "One table for every action: swing, dash, read, lift, grab... each with its own key or mouse button and its own controller button, your mods' keys too. One button can do several things by what Link faces. Shows which ones clash. On Android, a controller's extra buttons (Home, Back) can be used.";
 
@@ -22,6 +22,8 @@ public sealed class KeybindManagerMod : Mod
     private bool _told, _failed, _first;
     private Action<InputArgs> _play;
     private ActionLayer _layer;
+    private World _world;
+    private bool _inFile;
     private long _last;
 
     public override void LoadServer(ModServer server) { }
@@ -38,7 +40,8 @@ public sealed class KeybindManagerMod : Mod
         {
             ControlsLine.Put(() => Game.Ui.Screens.Open(Screen()), Log);
             EngineBinds.Start(own);
-            _layer = new ActionLayer(new World(), (id, keyboard) => own.Get($"act.{id}.{(keyboard ? "key" : "pad")}", ""), Words.Held);
+            EngineBinds.TakeMenus(own);
+            _layer = new ActionLayer(_world = new World(), (id, keyboard) => own.Get($"act.{id}.{(keyboard ? "key" : "pad")}", ""), Words.Held);
             Game.Events.Input.Read.Subscribe(_play = Play);
         }
         else Log("This version of Triforge keeps its buttons to itself: its actions cannot be bound one by one.");
@@ -75,10 +78,19 @@ public sealed class KeybindManagerMod : Mod
             long now = Environment.TickCount64;
             if (now - _last > 200) _layer.Resume();    // a screen was open, or the game was not running
             _last = now;
+            bool inFile = _world.InFile;
+            if (_inFile && !inFile) _layer.Resume();    // back at the title or the game files: what is still held was for the game left
+            _inFile = inFile;
             Mouse.Read();
+            var given = e.Held;
             var player = Game.Controls.Held;
-            var taken = _first ? Buttons.None : player & ~e.Held;    // (what a mod before this one took out stays out)
-            e.Held = _layer.Step(ActionLayer.OnlyDirections(e.Held) | e.Held & ~player | e.Held & EngineBinds.Touch) & ~taken;
+            // What Triforge, or a mod before this one, took out stays out: L + R + Start + Select saves and quits, Start alone
+            // of them must not open the item menu.
+            var taken = player & ~given;
+            e.Held = _layer.Step(ActionLayer.OnlyDirections(given) | given & ~player | given & EngineBinds.Touch) & ~taken;
+            // Before a file is played, Triforge presses Start by itself to pass the title after a save and quit, the player's
+            // own Start still held: its buttons go through as they are.
+            if (!inFile) e.Held |= given;
         }
         catch (Exception ex)
         {

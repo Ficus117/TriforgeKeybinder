@@ -22,6 +22,8 @@ internal sealed class ManagerScreen(Func<IReadOnlyList<Bind>> read, Extras extra
     private float _scroll, _height = 1;
     private Rectangle _list;
     private string _say = "";
+    private readonly List<string> _together = new();    // held for a line that takes several
+    private readonly HashSet<string> _before = new();    // held already when it began: not for it until let go
 
     private List<Row> Rows => _rows ??= _binds.Where(b => !b.Hidden).GroupBy(b => b.Owner).SelectMany(g => g.Select(b => (Row)new Line(b)).Prepend(new Title(g.Key))).Append(new Reset()).ToList();
 
@@ -123,19 +125,55 @@ internal sealed class ManagerScreen(Func<IReadOnlyList<Bind>> read, Extras extra
                 AndroidKeys.TakePressed();
                 Mouse.Read();
                 (_left, _say) = (Listening, "");
+                _together.Clear();
+                _before.Clear();
+                if (Bound.HoldsTogether) _before.UnionWith(EngineBinds.HeldNow(!_pad));
                 break;
         }
     }
 
+    private Bind Bound => ((Line)Rows[_row]).Bind;
+
+    // Several held together: each joins while the others are down, all are taken when one is let go.
+    private void ListenTogether(ControlInput got)
+    {
+        var held = EngineBinds.HeldNow(!_pad);
+        _before.IntersectWith(held);
+        if (_together.Any(w => !held.Contains(w))) { Take(); return; }
+        foreach (string w in held)
+            if (!_before.Contains(w) && !_together.Contains(w) && _together.Count < 4) _together.Add(w);
+        if (_together.Count > 0) return;
+        if (got != null && got.IsKeyboard == _pad) _say = _pad ? "Press buttons on the controller." : "Press keys.";
+        else if (Mouse.Pressed() != null) _say = "This one only takes keys, not the mouse.";
+        if (--_left <= 0) Stop("Nothing changed.");
+    }
+
+    private void Take()
+    {
+        var bind = Bound;
+        bool quit = bind is QuitBind;
+        string Name(string w) => Words.Show(w, !_pad);
+        if (!_pad && _together.FirstOrDefault(w => BindList.Reserved(w) != null) is { } kept) { Stop($"{Name(kept)} is Triforge's {BindList.Reserved(kept)}. Choose others."); return; }
+        if (quit && _together.Count == 1) { Stop($"{Name(_together[0])} alone would quit too easily: hold two to four together."); return; }
+        var other = _binds.FirstOrDefault(b => b.HoldsTogether && b.Id != bind.Id);
+        if (other != null && _together.ToHashSet().SetEquals(other.Get(!_pad).Split(" + "))) { Stop($"{other.Name} has these already."); return; }
+        string told = bind.Set(!_pad, EngineBinds.Together(_together));
+        Again();
+        var with = BindList.Conflicts(bind, !_pad, _binds.Where(b => b.Id != bind.Id).ToList());
+        Stop(with.Count > 0 ? "Also used by: " + string.Join(", ", with) : told ?? "Changed.");
+    }
+
     private void Listen()
     {
-        var bind = ((Line)Rows[_row]).Bind;
+        var bind = Bound;
         var got = Game.Controls.Listen();
         Mouse.Read();
         string word = got != null ? Words.From(got) : null, wait = null;
         bool keyboard = got?.IsKeyboard ?? true;
         int? extra = AndroidKeys.TakePressed();
         if (got?.Key == Keys.Escape) { Stop("Nothing changed."); return; }
+        if (bind is QuitBind && extra != null) { _say = "This one only takes the usual buttons."; return; }
+        if (bind.HoldsTogether && extra == null) { ListenTogether(got); return; }
         if (extra is { } code) (word, keyboard) = (Words.OfExtra(code), false);
         else if (got == null && Mouse.Pressed() is { } click) word = click;
 
@@ -238,6 +276,9 @@ internal sealed class ManagerScreen(Func<IReadOnlyList<Bind>> read, Extras extra
     private (string, Color) Help()
     {
         if (_say != "") return (_say, UiTheme.Gold);
+        if (_left > 0 && Bound.HoldsTogether)
+            return (_together.Count > 0 ? string.Join(" + ", _together.Select(w => Words.Show(w, !_pad))) + "  (let go to keep)"
+                : (_pad ? "Hold the buttons together" : "Hold the keys together") + (Bound is QuitBind ? ", two to four, then let go. Esc cancels." : ", or press just one, then let go. Esc cancels."), UiTheme.Gold);
         if (_left > 0) return (_pad ? "Press the new button on the controller. Esc cancels." : "Press the new key or mouse button. Esc cancels.", UiTheme.Gold);
         if (_row < 0 || _row >= Rows.Count || Rows[_row] is not Line l) return ("", UiTheme.Dim);
         if (_pad && extras.For(l.Bind.Id) != null && AndroidKeys.Current is { CanAct: false }) return ("Its extra button does not work on this version of Triforge.", UiTheme.Bad);

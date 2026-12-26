@@ -24,7 +24,7 @@ internal static class ControlsLine
             Is("Tab", Tab);
             Is("Key", Key);
             Is("Label", "Keybinds");
-            Is("Help", "What each key, mouse button and controller button does, one action at a time, your mods' too. Shows which ones clash.");
+            Is("Help", "What each key, mouse button and controller button does, one action at a time, saving and quitting and your mods' too. Shows which ones clash.");
             Is("Choices", new[] { "Open" });
             Is("Get", (Func<int>)(() => 0));
             Is("Set", (Action<int>)(_ => { }));
