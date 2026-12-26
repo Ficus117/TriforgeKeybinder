@@ -20,6 +20,7 @@ public sealed class KeybindManagerMod : Mod
         "- One button can do several things. Put swing, read, talk and lift together: Link does what fits what he faces, and swings when nothing does.\n" +
         "- Two actions that clash are shown in red, with the name of the other one.\n" +
         "- Save and quit and the pause menu are in the table too. Each can take several buttons held together.\n" +
+        "- Turbo has two lines, one to hold and one to turn on and off. Use either or both, on the keyboard, the mouse or a controller.\n" +
         "- The keys of mods made to work with it are in the same table, such as Item Map and Checklist and Cheats.\n" +
         "- A button tester shows what each button of your controller sends.\n" +
         "- On Android, extra controller buttons such as Home and Back can be used.\n" +
@@ -27,7 +28,7 @@ public sealed class KeybindManagerMod : Mod
         "Your present buttons stay as they are until you change them.\n" +
         "\n" +
         "GOOD TO KNOW\n" +
-        "- It takes the place of Change buttons in Options > Controls.\n" +
+        "- It takes the place of Change buttons and Turbo key in Options > Controls. Turbo speed stays there.\n" +
         "- Mouse buttons work on computers only, and not for moving, the pause menu or Save and quit.\n" +
         "- Mods that do not work with it are not listed, and their keys are not checked.\n" +
         "- Some controllers' back paddles only copy another button. No mod can tell the two apart; the button tester shows which yours do.";
@@ -39,6 +40,7 @@ public sealed class KeybindManagerMod : Mod
     private bool _told, _failed, _first;
     private Action<InputArgs> _play;
     private ActionLayer _layer;
+    private Turbo _turbo;
     private World _world;
     private bool _inFile;
     private long _last;
@@ -48,14 +50,15 @@ public sealed class KeybindManagerMod : Mod
     public override void Load(ModContext context)
     {
         bool actions = EngineBinds.Works && World.Works;
-        _list = new BindList(context.Settings, Id, actions);
+        if (actions && Turbo.Works) (_turbo = new Turbo(context.Settings)).Start();
+        _list = new BindList(context.Settings, Id, actions, _turbo);
         _extras = new Extras(context.Settings, () => _binds);
         var own = context.Settings;
-        ManagerScreen Screen() => new(Refresh, _extras, () => EngineBinds.Defaults(own));
+        ManagerScreen Screen() => new(Refresh, _extras, () => { EngineBinds.Defaults(own); _turbo?.Defaults(); });
         context.AddMenu("Keybinds", Screen);
         if (actions)
         {
-            ControlsLine.Put(() => Game.Ui.Screens.Open(Screen()), Log);
+            ControlsLine.Put(() => Game.Ui.Screens.Open(Screen()), _turbo != null, Log);
             EngineBinds.Start(own);
             EngineBinds.TakeMenus(own);
             _layer = new ActionLayer(_world = new World(), (id, keyboard) => own.Get($"act.{id}.{(keyboard ? "key" : "pad")}", ""), Words.Held);
@@ -93,12 +96,14 @@ public sealed class KeybindManagerMod : Mod
         try
         {
             long now = Environment.TickCount64;
+            if (now - _last > 200) _turbo?.Resume();
             if (now - _last > 200) _layer.Resume();    // a screen was open, or the game was not running
             _last = now;
             bool inFile = _world.InFile;
             if (_inFile && !inFile) _layer.Resume();    // back at the title or the game files: what is still held was for the game left
             _inFile = inFile;
             Mouse.Read();
+            Speed();
             var given = e.Held;
             var player = Game.Controls.Held;
             // What Triforge, or a mod before this one, took out stays out: L + R + Start + Select saves and quits, Start alone
@@ -113,6 +118,17 @@ public sealed class KeybindManagerMod : Mod
         {
             _failed = true;
             Log("The actions stopped, Triforge's own twelve buttons are back: " + ex);
+        }
+    }
+
+    private void Speed()
+    {
+        try { _turbo?.Step(); }
+        catch (Exception ex)
+        {
+            Log("The turbo's keys stopped, Triforge's own is back: " + ex);
+            _turbo.Stop();
+            _turbo = null;
         }
     }
 

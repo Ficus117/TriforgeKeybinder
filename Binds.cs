@@ -35,7 +35,7 @@ public static class Words
     public static int? Extra(string word) => word != null && word.StartsWith("Extra") && int.TryParse(word.AsSpan(5), out int c) ? c : null;
 
     public static string Show(string word, bool keyboard) =>
-        string.IsNullOrEmpty(word) ? "" : Extra(word) is { } c ? Extras.NameOf(c) : Mouse.NameOf(word) ?? Input(word, keyboard)?.Name ?? word;
+        string.IsNullOrEmpty(word) ? "" : Extra(word) is { } c ? Extras.NameOf(c) : Mouse.NameOf(word) ?? (word == Turbo.Usual ? "` (left of 1)" : Input(word, keyboard)?.Name ?? word);
 
     public static bool Held(string word, bool keyboard)
     {
@@ -105,6 +105,16 @@ internal sealed class QuitBind : Bind
     public override string Set(bool keyboard, string word) => EngineBinds.PutQuit(keyboard, word);
 }
 
+/// <summary>The game faster: while it is held, or from one press to the next.</summary>
+internal sealed class TurboBind(Turbo turbo, string way) : Bind
+{
+    public bool WhileHeld => way == Turbo.Hold;
+    public override bool TakesMouse => true;
+    public override bool TakesExtra => true;
+    public override string Get(bool keyboard) => turbo.Get(way, keyboard);
+    public override string Set(bool keyboard, string word) { turbo.Set(way, keyboard, word); return null; }
+}
+
 /// <summary>A key another mod keeps in its own settings, which it reads each time: changed there, it applies at once.</summary>
 internal sealed class SettingBind(Mod mod, string key, bool keyIsNumber, string keyDefault, string pad, string padDefault) : Bind
 {
@@ -154,7 +164,7 @@ internal sealed class ToldBind(IDictionary<string, object> told) : Bind
 }
 
 /// <summary>Every action known now.</summary>
-internal sealed class BindList(ModSettings own, string self, bool actions = true)
+internal sealed class BindList(ModSettings own, string self, bool actions = true, Turbo turbo = null)
 {
     /// <summary>Where mods tell of their keys: a list any mod can reach without needing this one.</summary>
     public const string Shared = "Triforge.Keybinds.v1";
@@ -171,6 +181,12 @@ internal sealed class BindList(ModSettings own, string self, bool actions = true
             all.Add(new MenuBind { Id = "menu.pause", Owner = "Menus and text", Name = "Pause menu", Scope = "*", Note = "Esc always opens it too." });
             if (EngineBinds.HoldsTogether)
                 all.Add(new QuitBind { Id = "menu.quit", Owner = "Menus and text", Name = "Save and quit", Scope = "*", Note = "Two to four held together: saves, then back to the game files." });
+            if (turbo != null)
+            {
+                const string note = " How fast: Turbo speed, in Options > Controls.";
+                all.Add(new TurboBind(turbo, Turbo.Hold) { Id = "turbo.hold", Owner = "Speed", Name = "Turbo (hold)", Scope = "*", Note = "The game runs faster while it is held." + note });
+                all.Add(new TurboBind(turbo, Turbo.Toggle) { Id = "turbo.toggle", Owner = "Speed", Name = "Turbo (toggle)", Scope = "*", Note = "One press: faster. Another: back to normal." + note });
+            }
         }
         var told = AppDomain.CurrentDomain.GetData(Shared) as IList<IDictionary<string, object>>;
         foreach (var mod in mods.Where(m => m.Id != self).OrderBy(m => m.Name))
@@ -223,7 +239,7 @@ internal sealed class BindList(ModSettings own, string self, bool actions = true
     /// <summary>The keys Triforge keeps for itself.</summary>
     public static string Reserved(string word) => !Enum.TryParse(word, out Keys k) ? null : k switch
     {
-        Keys.Escape => "pause menu", Keys.P => "pause", Keys.F11 => "screenshots", Keys.F12 => "test aid", Keys.OemTilde => "turbo",
+        Keys.Escape => "pause menu", Keys.P => "pause", Keys.F11 => "screenshots", Keys.F12 => "test aid", Keys.OemTilde when !Turbo.Works => "turbo",
         Keys.LeftControl or Keys.RightControl => "reset (Ctrl + R)", >= Keys.F1 and <= Keys.F10 => "save states", _ => null,
     };
 }

@@ -2,7 +2,7 @@
 
 A mod for [Triforge](https://github.com/Lejiww/Triforge) 1.0.4 (modding API 14.4).
 
-It replaces **Change buttons** in Options > Controls with one table: **Action | KB&M | Controller**.
+It replaces **Change buttons** and **Turbo key** in Options > Controls with one table: **Action | KB&M | Controller**.
 
 - **Every action has its own binding**: swing sword, use item, dash, talk, read, open chest, lift / throw, grab / pull,
   the map, the menus... with a key or mouse button, and a controller button.
@@ -10,6 +10,9 @@ It replaces **Change buttons** in Options > Controls with one table: **Action | 
   what he faces, and swings when nothing does.
 - **Conflicts in red**, with the name of what else uses the key. Triforge's reserved keys (save states, pause...) count.
 - **Save and quit, and the pause menu**, take several inputs held together (two to four to save and quit, up to four to pause).
+- **Turbo has two lines**: *hold* (faster while it is down, the key left of 1 at first) and *toggle* (one press on, another
+  off, empty at first). Use either or both, on a key, a mouse button or a controller button. How fast it goes is still
+  Turbo speed, in Options > Controls.
 - **Your mods' keys** are in the same table, for the mods that work with it.
 - **Extra controller buttons (Android)**: Home, Back and other buttons Triforge does not know can be used.
 - **A button tester** (Options > Mods > Keybind Manager) shows what each button of your controller sends.

@@ -181,6 +181,7 @@ internal sealed class ManagerScreen(Func<IReadOnlyList<Bind>> read, Extras extra
         if (keyboard == _pad) wait = _pad ? "Press a button on the controller." : "Press a key or a mouse button.";
         else if (keyboard && BindList.Reserved(word) is { } what) wait = $"{Words.Show(word, true)} is Triforge's {what}. Press another.";
         else if (Mouse.Is(word) && !bind.TakesMouse) wait = "This one only takes keys, not the mouse.";
+        else if (word.StartsWith("Wheel") && bind is TurboBind { WhileHeld: true }) wait = "The wheel cannot be held. Press another.";
         else if (extra != null && !bind.TakesExtra && Extras.ActsAs(bind) == null) wait = "Give this a usual button first: an extra one then does the same.";
         if (wait != null) { _say = wait; return; }
 
